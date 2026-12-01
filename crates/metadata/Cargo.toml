@@ -22,7 +22,7 @@ encoding_rs = "0.8"
 chrono.workspace = true
 uuid.workspace = true
 ureq.workspace = true
-rusty-s3 = { version = "0.11", default-features = false, features = ["rustcrypto", "xml"] }
+rusty-s3 = { version = "0.12", default-features = false, features = ["rustcrypto", "xml"] }
 url = "2"
 
 api_models = { path = "../api_models" }
