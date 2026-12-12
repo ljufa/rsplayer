@@ -11,7 +11,9 @@ description = "RSPlayer - Music Player"
 name = "rsplayer"
 maintainer = "Dragan Ljubojevic <dragan.ljubojevic@gmail.com>"
 copyright = "2026, Dragan Ljubojevic <dragan.ljubojevic@gmail.com>"
-suggests = "nfs-common (>= 1:1.3.4-6), cifs-utils (>= 2:6.9-1)"
+suggests = "nfs-common (>= 1:1.3.4-6), cifs-utils (>= 2:6.9-1), bluez"
+# aptX / aptX HD for Bluetooth input, loaded at runtime. Without it phones get AAC or SBC.
+recommends = "libfreeaptx0"
 depends = "libasound2 (>= 1.2.4-1.1)"
 section = "Sound"
 priority = "optional"
@@ -86,6 +88,8 @@ fi
 """
 
 post_install_script = """
+# Bluetooth input: some BlueZ D-Bus policies only let the bluetooth group in
+getent group bluetooth >/dev/null && usermod -a -G bluetooth rsplayer 2>/dev/null || :
 # Set ownership of /opt/rsplayer
 chown -R rsplayer /opt/rsplayer 2>/dev/null || :
 mkdir -p /mnt/rsplayer
@@ -122,8 +126,13 @@ fi
 alsa-lib = ">= 1.2.4"
 shadow-utils = "*"
 
+[package.metadata.generate-rpm.recommends]
+# aptX / aptX HD for Bluetooth input (loaded at runtime)
+libfreeaptx = "*"
+
 [package.metadata.generate-rpm.suggests]
 nfs-utils = "*"
+bluez = "*"
 
 [features]
 default = ["alsa"]

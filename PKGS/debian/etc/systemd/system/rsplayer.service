@@ -2,7 +2,7 @@
 Description=RSPlayer backend server
 Documentation=https://github.com/ljufa/rsplayer
 Wants=network-online.target sound.target
-After=network-online.target remote-fs.target sound.target alsa-restore.service
+After=network-online.target remote-fs.target sound.target alsa-restore.service bluetooth.service
 
 [Service]
 EnvironmentFile=/opt/rsplayer/env

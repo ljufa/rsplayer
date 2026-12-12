@@ -9,6 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libsoup-3.0-dev \
     libjavascriptcoregtk-4.1-dev \
     libasound2-dev \
+    libfreeaptx0 \
     libappindicator3-dev \
     librsvg2-dev \
     libfuse2 \
