@@ -141,6 +141,17 @@ Synchronized playback across multiple RSPlayer devices on the same network. See 
 - **Sync buffer (ms):** How far ahead audio is scheduled (default 750). Higher values are more robust against network jitter and slow CPUs; lower values react faster to play/seek. This delays all rooms equally — it does not shift rooms relative to each other.
 - **Output latency trim (ms):** Per-room constant offset applied when this device plays as a follower. Positive values delay this room. Only needed for audio drivers that misreport their output latency; leave at 0 otherwise.
 
+## Bluetooth Input
+
+Lets phones and tablets play through RSPlayer like a Bluetooth speaker. In beta. Available in the Linux server packages and release binaries, with BlueZ. The section is hidden where Bluetooth input is not available. The [Bluetooth Input](bluetooth.md) page covers the requirements, pairing and other Bluetooth audio receivers on the same machine. Changes in this section take effect after Restart RSPlayer, except the pairing window.
+
+- **Play from phones over Bluetooth:** Turns the Bluetooth service on. Off by default.
+- **Name shown on phones:** The adapter's Bluetooth name while RSPlayer runs. Empty by default: the current name stays.
+- **Pairing window (seconds):** How long new phones can pair after **Pair new phone**, from 30 to 3600, 180 by default. Anyone nearby can pair during the window. A change applies to the next window.
+- **Extra output delay (ms):** Added to the delay reported to phones, for video sync with an amplifier or DAC that adds its own delay. From 0 to 2000, 0 by default.
+- **Codecs:** The codecs offered to phones: aptX HD, aptX, Opus, AAC and SBC. aptX needs libfreeaptx, a C library (see [Requirements](bluetooth.md#requirements)). The other codecs are decoded in Rust. By default all of them except Opus, and aptX only if libfreeaptx is installed. With Opus offered next to other codecs, the Android phones tested switched codec about a second after a stream started in most setups, which interrupts the audio for about a second (see [Codecs](bluetooth.md#codecs)). The settings show a warning when it is on.
+- **Adapter:** `hci0` by default. Not in the settings page: set `bluetooth_settings.adapter` through the settings API to use another adapter, such as `hci1`.
+
 ## Scrobbling
 
 Reports what you play to [ListenBrainz](https://listenbrainz.org) and/or [Last.fm](https://www.last.fm). Both are off by default and can be turned on separately; changes take effect right away.

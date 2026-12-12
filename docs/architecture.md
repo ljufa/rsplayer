@@ -20,12 +20,13 @@ carries the per-file detail — this page is the map.
 | `crates/plugin_api`, `crates/plugin_sdk`, `crates/plugin_host` | Community plugins: the protocol (JSON-RPC over a plugin process's stdio, stable `PlayerEvent`s), a Rust SDK, and the host that finds, starts and supervises plugins. See [Plugins Architecture](plugins_architecture.md) |
 | `crates/dsp` | Parametric EQ (biquads, CamillaDSP-derived) with a lock-free config handoff to the audio thread |
 | `crates/sync` | Multiroom leader/follower over iroh QUIC — see the dedicated doc |
+| `crates/bluetooth` | Bluetooth A2DP sink (Linux): BlueZ over D-Bus (zbus), codec endpoints, pairing agent, AVRCP player, SBC/AAC/Opus decoding in Rust, aptX through libfreeaptx loaded at runtime. Hands PCM to the host through a sink trait. See [Live sources](#live-sources-bluetooth-input) |
 | `crates/hardware` | Volume-control devices (ALSA/PipeWire/software/firmware), USB front-panel link, LIRC remote, platform/sandbox detection with first-launch playback defaults |
 | `crates/wire` | `no_std` protocol shared with the front-panel firmware repo (postcard + COBS over USB serial) |
 | `crates/desktop` | Tauri wrapper: embeds the backend in-process, webview UI, OS media keys |
 | `web-ui` | Dioxus web frontend (not covered here) |
 
-Dependency direction (roughly): `server → {sync, playback, metadata, podcast, hardware, config, dsp} → api_models`. `playback` depends on `metadata` (probe/codec registries, loudness) and `dsp`; `sync` depends on `playback` (tee, sink); `hardware` depends on `wire`. `podcast` depends only on `api_models` and `config`; the server adapts it to playback's `ResumePositionProvider` so the two never depend on each other. `scrobble` also depends only on `api_models` and `config`: it learns everything from the `StateChangeEvent` broadcast. `plugin_host` works the same way; `plugin_api` and `plugin_sdk` depend on no RSPlayer crate, so plugins build against them alone.
+Dependency direction (roughly): `server → {sync, playback, metadata, podcast, hardware, config, dsp} → api_models`. `playback` depends on `metadata` (probe/codec registries, loudness) and `dsp`; `sync` depends on `playback` (tee, sink); `hardware` depends on `wire`. `podcast` depends only on `api_models` and `config`; the server adapts it to playback's `ResumePositionProvider` so the two never depend on each other. `scrobble` also depends only on `api_models` and `config`: it learns everything from the `StateChangeEvent` broadcast. `plugin_host` works the same way; `plugin_api` and `plugin_sdk` depend on no RSPlayer crate, so plugins build against them alone. `bluetooth` depends on no other workspace crate. Only the server uses it, and only with the `bluetooth` cargo feature.
 
 ## Process Shape
 
@@ -46,6 +47,11 @@ latency demands it:
   pauses itself during playback).
 - **Multiroom sink thread** (grouped follower) — same priority rule as
   playback.
+- **Bluetooth input** (`bluetooth` feature, while a phone streams): a
+  `bt-stream` thread reads the audio socket and decodes, and the
+  `input-bluetooth` thread (the external input's `LiveSink`, same
+  priority rule as playback) writes to the output. BlueZ's D-Bus calls and the runner that waits for
+  BlueZ are tokio tasks.
 
 ### Desktop and Android wrapper
 
@@ -271,6 +277,61 @@ Key points:
 - **Volume**: `VolumeCrtlType` selects ALSA mixer / PipeWire / software /
   firmware. Software volume is a cubic curve applied in the cpal callback
   (post-ring), so changes take effect within one device buffer.
+
+### Live sources (Bluetooth input)
+
+```
+phone ─► BlueZ ─► bluetooth crate: RTP, decode (bt-stream thread)
+                     │  PcmSink::push (f32, interleaved)
+                     ▼
+          ExternalInputs::open_stream ─► LiveSink, realtime clock:
+          jitter buffer, drift resampler (rubato, ±0.3 %)
+                     ▼
+          AudioOutput (resample, EQ, VU, volume) ─► device
+```
+
+- **`bluetooth` crate**: the A2DP sink, independent of the rest of RSPlayer.
+  `BluetoothService::start` registers one `MediaEndpoint1` per codec with
+  BlueZ, a pairing agent and an AVRCP player follower. A configured
+  transport gets its own stream thread (`session.rs`) that hands decoded
+  audio to the host's `PcmSink`. Everything else (connection, codec, track,
+  volume, stats) is a `BluetoothEvent` on a broadcast channel.
+  `presence.rs` tells the host when BlueZ or the adapter changed. Module
+  docs in `lib.rs` have the map.
+- **An external input**: the phone plays through `ExternalInputs` like a
+  receiver plugin (see [Plugins Architecture](plugins_architecture.md)).
+  When it takes charge, local playback pauses and clients get
+  `PlaybackSource::External`. Its track, state and position (AVRCP) are
+  reported to the arbiter, which shows them and never saves them as the
+  player's state. Play, pause, next and previous reach the phone as
+  `InputControl`s and go out as AVRCP commands. A seek is answered with a
+  notification, AVRCP has no "seek to". When local playback starts, the
+  phone gets `InputControl::Yield`: it is paused and its audio dropped.
+- **`LiveSink`** in realtime mode keeps the phone's audio at a target level
+  and corrects the drift between the phone's clock and the DAC's. The
+  target is 150 ms plus two and a half device periods. While a stream
+  primes, the output already plays silence, so the period and the
+  device's delay are known when it starts, and it starts at the target.
+  `LiveSink::latency` is the delay reported to the phone.
+- **Volume**: `VolumeSync` (`server/src/volume_sync.rs`), shared with the
+  receiver plugins, maps AVRCP's 0 to 127 onto percent of the player's
+  range.
+- **`bluetooth_input` facade** (`server/src/bluetooth_input/`): the only
+  place the server touches Bluetooth. It compiles with and without the
+  feature, so callers have no `cfg`s. Without it `BluetoothInput` reports
+  nothing and `prepare` starts nothing. Without a system D-Bus (a container
+  without the host's socket) it is unsupported and the UI hides it.
+  Otherwise the runner waits for BlueZ and the adapter, starts the
+  service, starts it again after BlueZ restarted or the adapter came back,
+  and reports problems as a warning, a notification and in
+  `BluetoothState`. It never fails the server.
+- **Which stream takes over**: streams of system sounds (the phone's
+  player not playing) never stop local playback. A phone that yielded but
+  still plays takes over again once local playback has stopped. After the
+  phone's transport closed, its track stays for a second, so a codec
+  switch does not flash local playback.
+- **Multiroom**: the phone's audio is not teed. A follower room refuses
+  the phone, and joining a group makes it yield. See [Multiroom Architecture](multiroom_architecture.md#bluetooth-input-in-a-group).
 
 ## Storage
 

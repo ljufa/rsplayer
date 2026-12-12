@@ -124,6 +124,30 @@ The build is orchestrated using `cargo-make`. Build the frontend release first, 
     cargo make package_deb_release
     ```
 
+### Bluetooth input (`bluetooth` feature)
+
+[Bluetooth input](bluetooth.md) is a cargo feature of the server, off by default. `cargo make build_release` (and the Pi deploy builds `build_release_3` and `build_release_4`) turn it on, so the deb, rpm and Arch packages and the raw Linux release binaries have it. The Docker image uses the same binary. Every other build leaves it out: `cargo make build_dev` and `run_local`, the desktop app (also Flatpak and Snap), Android, macOS and Windows.
+
+A server build with Bluetooth input:
+
+```bash
+cargo build --release -p rsplayer --features bluetooth
+```
+
+The feature only builds on Linux. It needs no system libraries at build time: BlueZ is reached over D-Bus (zbus, pure Rust), and libfreeaptx is loaded when RSPlayer starts. Without the feature the server has no Bluetooth code at all. The release binary grows by about 3 MB with it.
+
+Tests of the `bluetooth` crate:
+
+```bash
+# decoders against ffmpeg's output, RTP, codec configuration, AVRCP, volume, pairing
+cargo test -p bluetooth --features aptx
+
+# against the BlueZ of this machine, read-only (needs adapter hci0)
+cargo test -p bluetooth -- --ignored finds_the_local_adapter
+```
+
+The aptX and aptX HD tests compare against ffmpeg's output in `crates/bluetooth/tests/fixtures` and need libfreeaptx installed (`libfreeaptx0` on Debian). Without it they print "skipped" and pass. `cargo make test_ci` runs them with `--all-features`. `crates/bluetooth/tests/fixtures/make.sh` regenerates the fixtures with ffmpeg.
+
 ### macOS targets
 
 macOS binaries are built **natively on a Mac** (cross-compiling from Linux is not supported — the osxcross-based pipeline was removed in v4.0.0; CI uses GitHub macOS runners). On a Mac with Rust, `cargo-make`, and the Dioxus CLI installed:

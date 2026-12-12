@@ -26,6 +26,7 @@ Under the hood RSPlayer uses [Symphonia](https://github.com/pdeljanov/Symphonia)
 - **Network Storage Management**: Discover, mount, and manage SMB/CIFS and NFS shares directly from the settings page.
 - **Remote Libraries (S3)**: Play a library stored on S3-compatible storage (Amazon S3, Backblaze B2, Cloudflare R2, MinIO, Garage, or a NAS folder published with `rclone serve s3`) without mounting anything: enter its URL and access key, songs are scanned and streamed over the network. Works in the Android app too, which cannot mount network shares, so a home library is playable from anywhere. See [Remote Library](remote_library.md).
 - **Subsonic API**: Browse and stream the library from third-party Subsonic apps such as Symfonium, DSub, Amperfy, play:Sub, Feishin or Supersonic. Turn it on and set a password in Settings. See [Subsonic API](subsonic.md).
+- **Bluetooth Input** (beta): Phones and tablets play through RSPlayer like a Bluetooth speaker (aptX HD, aptX, AAC, SBC, Opus), with the phone's track shown in the web UI, its playback controlled from RSPlayer and the volume shared. Linux server with BlueZ. See [Bluetooth Input](bluetooth.md).
 - **Adjustable Playback Thread Priority**: Customize the priority of the playback thread up to a real-time rating of 99 via the settings page.
 - **Dedicated CPU Core for Playback**: By default, the playback thread is pinned to a single CPU core for optimized performance.
 - **Web UI Remote Control**: Manage your playback remotely with an intuitive web interface.
@@ -61,6 +62,7 @@ FLAC, MP3, AAC, OGG Vorbis, WAV, AIFF, CAF, DSD (DSF/DFF), APE (Monkey's Audio),
 - **Local Browser Playback**: In this mode the browser's native audio engine plays files directly. DSP, loudness normalization, resampling, visualization, and DSD playback are all unavailable — format support is limited to what the browser itself can decode. Podcast resume positions are not saved in this mode.
 - **Remote libraries (S3)**: APE files and SACD ISO images on remote storage are skipped, and loudness normalization does not analyse remote songs (it would download them in full). The first scan reads the beginning of every file over the network, so a large library takes a while.
 - **Subsonic API**: One user, no transcoding (apps get the original files), no jukebox mode. See [Subsonic API](subsonic.md#limits).
+- **Bluetooth input**: In beta, and only in the headless server on Linux (the deb, rpm and Arch packages and the Linux release binaries). One phone plays at a time, its audio is not sent to multiroom groups, and RSPlayer cannot seek in it. See [Bluetooth Input](bluetooth.md#limits).
 - **Non-Linux builds**: On macOS and Windows, network share mounting, ALSA/PipeWire volume, IR remote, system poweroff/reboot, and firmware USB integration are unavailable.
 
 ## How does RSPlayer compare?

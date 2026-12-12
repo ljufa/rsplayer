@@ -128,6 +128,28 @@ Look for an "audio output stream open error" mentioning the device being busy wh
   - Point Squeezelite at the same `dmix` device via its `-a` option.
 - **Give the other player an idle timeout** — e.g. Squeezelite's `-C <seconds>` flag closes its output device after that many seconds of inactivity, freeing it for RSPlayer between uses. You still have to press Play again once the device is free, so prefer one of the two fixes above for a permanent solution.
 
+## Phone connects over Bluetooth, but RSPlayer plays nothing
+
+Another Bluetooth audio receiver on the same machine, such as BlueALSA or the Bluetooth support of PipeWire or PulseAudio, can take the phone's connection. Or RSPlayer may not be allowed to talk to BlueZ. Check the log:
+
+```bash
+journalctl -u rsplayer.service -n 300 | grep -i bluetooth
+```
+
+See [Bluetooth Input](bluetooth.md#troubleshooting) for the fixes.
+
+## Bluetooth input does not start
+
+The settings show **Not running** under **Bluetooth Input**, with the reason. Bluetooth problems never stop RSPlayer or local playback, and RSPlayer starts Bluetooth input by itself once the missing part is there. No restart is needed after starting `bluetoothd`, plugging in a USB dongle or unblocking the adapter. The usual reasons:
+
+- **BlueZ is not installed or not running**: install `bluez` and run `sudo systemctl enable --now bluetooth`.
+- **No Bluetooth adapter hci0**: plug in the dongle, or check `bluetoothctl list`. For another adapter, see [Settings](bluetooth.md#settings).
+- **The adapter is blocked or off**: `rfkill list` shows "Soft blocked: yes". Run `sudo rfkill unblock bluetooth`.
+- **"org.bluez.Error.Busy"**: another program, such as the desktop's Bluetooth settings, changed the adapter at the same moment, or BlueZ was still bringing the adapter up right after it started. RSPlayer tries again. If the message stays, close the other program's Bluetooth settings and press **Pair new phone** again.
+- **Bluetooth input is not in the settings at all**: the build has no Bluetooth input (only the Linux server packages and release binaries have it), or there is no system D-Bus, for example in Docker without the host's socket.
+
+[When something is missing](bluetooth.md#when-something-is-missing) lists every case and its message.
+
 ## Windows-specific issues
 
 ### Web UI shows a blank page in Microsoft Edge
