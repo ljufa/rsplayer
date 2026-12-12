@@ -28,3 +28,7 @@ libloading = { version = "0.9", optional = true }
 [features]
 default = []
 aptx = ["dep:libloading"]
+
+# `fuzz/` builds this crate with `--cfg fuzzing` (cargo-fuzz).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }

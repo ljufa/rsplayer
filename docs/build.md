@@ -148,6 +148,14 @@ cargo test -p bluetooth -- --ignored finds_the_local_adapter
 
 The aptX and aptX HD tests compare against ffmpeg's output in `crates/bluetooth/tests/fixtures` and need libfreeaptx installed (`libfreeaptx0` on Debian). Without it they print "skipped" and pass. `cargo make test_ci` runs them with `--all-features`. `crates/bluetooth/tests/fixtures/make.sh` regenerates the fixtures with ffmpeg.
 
+Fuzz targets cover everything a phone controls: RTP packets, the decoders and the codec configuration bytes. They need nightly Rust and `cargo install cargo-fuzz`. See `crates/bluetooth/fuzz/README.md`:
+
+```bash
+cd crates/bluetooth/fuzz
+python3 make_corpus.py
+cargo +nightly fuzz run -O --target x86_64-unknown-linux-gnu decode_aac -- -max_total_time=1800
+```
+
 ### macOS targets
 
 macOS binaries are built **natively on a Mac** (cross-compiling from Linux is not supported — the osxcross-based pipeline was removed in v4.0.0; CI uses GitHub macOS runners). On a Mac with Rust, `cargo-make`, and the Dioxus CLI installed:

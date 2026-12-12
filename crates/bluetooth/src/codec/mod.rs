@@ -9,6 +9,9 @@ mod aac;
 mod aptx;
 #[cfg(feature = "aptx")]
 mod aptx_lib;
+#[cfg(fuzzing)]
+#[doc(hidden)]
+pub mod fuzzing;
 mod latm;
 mod opus;
 mod sbc;

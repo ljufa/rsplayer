@@ -1,0 +1,67 @@
+# Fuzz targets for what a phone controls: LATM, decoders (SBC, AAC, Opus,
+# aptX), RTP, codec capabilities and configuration. See README.md.
+[package]
+name = "bluetooth-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+bluetooth = { path = ".." }
+
+[features]
+aptx = ["bluetooth/aptx"]
+
+# Not part of the RSPlayer workspace.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "latm"
+path = "fuzz_targets/latm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_aac"
+path = "fuzz_targets/decode_aac.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_sbc"
+path = "fuzz_targets/decode_sbc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_opus"
+path = "fuzz_targets/decode_opus.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_aptx"
+path = "fuzz_targets/decode_aptx.rs"
+test = false
+doc = false
+bench = false
+required-features = ["aptx"]
+
+[[bin]]
+name = "codec_config"
+path = "fuzz_targets/codec_config.rs"
+test = false
+doc = false
+bench = false
