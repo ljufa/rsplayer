@@ -39,6 +39,13 @@ pub enum BluetoothEvent {
         name: String,
         codecs: Vec<CodecKind>,
     },
+    /// Discoverable and accepting pairing for this long.
+    PairingWindow {
+        seconds: u32,
+    },
+    DeviceTrusted {
+        device: String,
+    },
     /// A phone configured a codec (on connect, or when it switches codec).
     Connected {
         device: String,

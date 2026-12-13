@@ -32,6 +32,7 @@
 //! Linux only. On other targets the crate is empty.
 #![cfg(target_os = "linux")]
 
+mod agent;
 mod bluez;
 pub mod codec;
 mod endpoint;
@@ -43,5 +44,5 @@ mod sink;
 
 pub use codec::CodecKind;
 pub use event::{BluetoothEvent, CodecInfo, StreamStats};
-pub use service::{BluetoothConfig, BluetoothService, ThreadStartHook};
+pub use service::{BluetoothConfig, BluetoothService, PairingConfig, ThreadStartHook};
 pub use sink::{CHANNELS, PcmSink, PcmSinkFactory, SinkStatus, StreamFormat};

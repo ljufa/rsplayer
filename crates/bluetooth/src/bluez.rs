@@ -1,7 +1,7 @@
 //! `BlueZ` D-Bus proxies (the parts of the `BlueZ` API this crate calls).
 //!
 //! Reference: `BlueZ` `doc/org.bluez.*.rst` (Adapter1, Media1, `MediaEndpoint1`,
-//! `MediaTransport1`, Device1).
+//! `MediaTransport1`, `AgentManager1`, Agent1, Device1).
 
 use std::collections::HashMap;
 
@@ -22,6 +22,22 @@ pub trait Adapter {
     fn set_alias(&self, value: &str) -> zbus::Result<()>;
     #[zbus(property)]
     fn alias(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn set_pairable(&self, value: bool) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn pairable(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn set_pairable_timeout(&self, value: u32) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn pairable_timeout(&self) -> zbus::Result<u32>;
+    #[zbus(property)]
+    fn set_discoverable(&self, value: bool) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn discoverable(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn set_discoverable_timeout(&self, value: u32) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn discoverable_timeout(&self) -> zbus::Result<u32>;
 }
 
 /// `org.bluez.Media1` lives on the adapter object (e.g. `/org/bluez/hci0`).
@@ -31,10 +47,21 @@ pub trait Media {
     fn unregister_endpoint(&self, endpoint: &ObjectPath<'_>) -> zbus::Result<()>;
 }
 
+#[zbus::proxy(interface = "org.bluez.AgentManager1", default_service = "org.bluez", default_path = "/org/bluez")]
+pub trait AgentManager {
+    fn register_agent(&self, agent: &ObjectPath<'_>, capability: &str) -> zbus::Result<()>;
+    fn request_default_agent(&self, agent: &ObjectPath<'_>) -> zbus::Result<()>;
+    fn unregister_agent(&self, agent: &ObjectPath<'_>) -> zbus::Result<()>;
+}
+
 #[zbus::proxy(interface = "org.bluez.Device1", default_service = "org.bluez")]
 pub trait Device {
     #[zbus(property)]
     fn alias(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn set_trusted(&self, value: bool) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn trusted(&self) -> zbus::Result<bool>;
 }
 
 #[zbus::proxy(interface = "org.bluez.MediaTransport1", default_service = "org.bluez")]

@@ -1,21 +1,24 @@
 //! Service lifecycle: connect to `BlueZ`, register one A2DP sink endpoint per
-//! codec, and undo it all on shutdown.
+//! codec and (optionally) a pairing agent, and undo it all on shutdown.
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use tokio::sync::broadcast;
 use zbus::Connection;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
 
-use crate::bluez::{A2DP_SINK_UUID, AdapterProxy, MediaProxy};
+use crate::agent::AutoAcceptAgent;
+use crate::bluez::{A2DP_SINK_UUID, AdapterProxy, AgentManagerProxy, MediaProxy};
 use crate::codec::CodecKind;
 use crate::endpoint::{Endpoint, Shared};
 use crate::event::BluetoothEvent;
 use crate::sink::PcmSinkFactory;
 
 const ENDPOINT_BASE: &str = "/rs/bluetooth/a2dp_sink";
+const AGENT_PATH: &str = "/rs/bluetooth/agent";
 
 /// Called on each stream thread before it starts reading, e.g. to raise its
 /// priority or pin it to a core.
@@ -28,6 +31,9 @@ pub struct BluetoothConfig {
     /// Bluetooth name to set. `None` keeps the adapter's current name
     /// (`BlueZ` stores it persistently, so setting it outlives this process).
     pub alias: Option<String>,
+    /// Become discoverable and accept pairing. `None`: only already paired
+    /// (trusted) phones can connect.
+    pub pairing: Option<PairingConfig>,
     /// Codecs to offer, registered in this order. SBC is mandatory for A2DP
     /// and should always be included.
     pub codecs: Vec<CodecKind>,
@@ -42,6 +48,7 @@ impl std::fmt::Debug for BluetoothConfig {
         f.debug_struct("BluetoothConfig")
             .field("adapter", &self.adapter)
             .field("alias", &self.alias)
+            .field("pairing", &self.pairing)
             .field("codecs", &self.codecs)
             .field("on_stream_thread_start", &self.on_stream_thread_start.is_some())
             .finish()
@@ -53,17 +60,72 @@ impl Default for BluetoothConfig {
         Self {
             adapter: "hci0".into(),
             alias: None,
+            pairing: None,
             codecs: CodecKind::defaults(),
             on_stream_thread_start: None,
         }
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct PairingConfig {
+    pub discoverable_secs: u32,
+}
+
+/// Adapter settings changed for the pairing window (`BlueZ` stores them),
+/// restored on shutdown.
+#[derive(Debug, Clone, Copy)]
+struct AdapterBefore {
+    pairable: bool,
+    pairable_timeout: u32,
+    discoverable_timeout: u32,
+}
+
 pub struct BluetoothService {
     conn: Connection,
     adapter_path: String,
     endpoints: Vec<OwnedObjectPath>,
+    /// Set if a pairing window was opened.
+    adapter_before: Option<AdapterBefore>,
     shared: Arc<Shared>,
+}
+
+/// Register the pairing agent and make the adapter discoverable and pairable
+/// for the window. Returns the adapter settings to restore on shutdown.
+async fn open_pairing_window(
+    conn: &Connection,
+    adapter: &AdapterProxy<'_>,
+    pairing: PairingConfig,
+    events: &broadcast::Sender<BluetoothEvent>,
+) -> Result<AdapterBefore> {
+    let window = Duration::from_secs(u64::from(pairing.discoverable_secs));
+    conn.object_server()
+        .at(
+            AGENT_PATH,
+            AutoAcceptAgent {
+                events: events.clone(),
+                deadline: std::time::Instant::now() + window,
+            },
+        )
+        .await?;
+    let agent_manager = AgentManagerProxy::new(conn).await?;
+    let agent = ObjectPath::try_from(AGENT_PATH)?;
+    agent_manager.register_agent(&agent, "NoInputNoOutput").await?;
+    agent_manager.request_default_agent(&agent).await?;
+    let before = AdapterBefore {
+        pairable: adapter.pairable().await?,
+        pairable_timeout: adapter.pairable_timeout().await?,
+        discoverable_timeout: adapter.discoverable_timeout().await?,
+    };
+    // Both end with the window: BlueZ turns them off by itself.
+    adapter.set_pairable_timeout(pairing.discoverable_secs).await?;
+    adapter.set_pairable(true).await?;
+    adapter.set_discoverable_timeout(pairing.discoverable_secs).await?;
+    adapter.set_discoverable(true).await?;
+    let _ = events.send(BluetoothEvent::PairingWindow {
+        seconds: pairing.discoverable_secs,
+    });
+    Ok(before)
 }
 
 impl BluetoothService {
@@ -130,6 +192,11 @@ impl BluetoothService {
             endpoints.push(path);
         }
 
+        let adapter_before = match config.pairing {
+            Some(pairing) => Some(open_pairing_window(&conn, &adapter, pairing, &events).await?),
+            None => None,
+        };
+
         let _ = events.send(BluetoothEvent::Ready {
             adapter: config.adapter,
             address,
@@ -140,6 +207,7 @@ impl BluetoothService {
             conn,
             adapter_path,
             endpoints,
+            adapter_before,
             shared,
         })
     }
@@ -151,6 +219,20 @@ impl BluetoothService {
         if let Ok(media) = media.await {
             for path in &self.endpoints {
                 let _ = media.unregister_endpoint(&path.as_ref()).await;
+            }
+        }
+        if let Some(before) = self.adapter_before {
+            let adapter = async { AdapterProxy::builder(&self.conn).path(self.adapter_path.as_str())?.build().await };
+            if let Ok(adapter) = adapter.await {
+                let _ = adapter.set_discoverable(false).await;
+                let _ = adapter.set_discoverable_timeout(before.discoverable_timeout).await;
+                let _ = adapter.set_pairable_timeout(before.pairable_timeout).await;
+                let _ = adapter.set_pairable(before.pairable).await;
+            }
+            if let Ok(agent_manager) = AgentManagerProxy::new(&self.conn).await {
+                let _ = agent_manager
+                    .unregister_agent(&ObjectPath::from_static_str_unchecked(AGENT_PATH))
+                    .await;
             }
         }
         // Give watcher tasks a moment to stop their sessions and drop sinks.
