@@ -779,6 +779,7 @@ dependencies = [
  "log",
  "nanoaudio-core",
  "nanoaudio-sbc",
+ "opus-rs",
  "rustix",
  "symphonia",
  "tokio",

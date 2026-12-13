@@ -6,6 +6,7 @@
 
 mod aac;
 mod latm;
+mod opus;
 mod sbc;
 mod sbc_config;
 
@@ -17,17 +18,30 @@ use crate::sink::StreamFormat;
 pub enum CodecKind {
     Sbc,
     Aac,
+    /// Google's A2DP vendor codec, as sent by Android.
+    Opus,
 }
 
 impl CodecKind {
-    pub const ALL: [CodecKind; 2] = [CodecKind::Aac, CodecKind::Sbc];
+    pub const ALL: [CodecKind; 3] = [CodecKind::Opus, CodecKind::Aac, CodecKind::Sbc];
+    /// Offered unless configured otherwise. Opus is left out: offered next to
+    /// other codecs it made both Android phones tested switch codec about a
+    /// second into a stream, and each switch interrupts the audio for about
+    /// a second. A Pixel 9a picked aptX HD and switched to Opus at every stream
+    /// start. A Pixel 10 Pro stayed on aptX HD where aptX was offered, and
+    /// without aptX picked Opus and switched to AAC. Other phones may behave
+    /// differently again. With Opus alone the Pixel 10 Pro stayed on Opus, but
+    /// then devices without Opus cannot connect (SBC is mandatory in A2DP).
+    pub const DEFAULT: [CodecKind; 2] = [CodecKind::Aac, CodecKind::Sbc];
 
     /// A2DP codec id (A2DP spec 4.2.5, values from Bluetooth Assigned
-    /// Numbers).
+    /// Numbers). 0xFF is a vendor codec, identified by vendor and codec id in
+    /// the capability bytes.
     pub const fn a2dp_id(self) -> u8 {
         match self {
             CodecKind::Sbc => 0x00,
             CodecKind::Aac => 0x02,
+            CodecKind::Opus => 0xff,
         }
     }
 
@@ -35,6 +49,7 @@ impl CodecKind {
         match self {
             CodecKind::Sbc => "SBC",
             CodecKind::Aac => "AAC",
+            CodecKind::Opus => "Opus",
         }
     }
 
@@ -43,6 +58,7 @@ impl CodecKind {
         match self {
             CodecKind::Sbc => "sbc",
             CodecKind::Aac => "aac",
+            CodecKind::Opus => "opus",
         }
     }
 
@@ -58,6 +74,7 @@ impl CodecKind {
         match self {
             CodecKind::Sbc => Arc::new(sbc::Sbc),
             CodecKind::Aac => Arc::new(aac::Aac),
+            CodecKind::Opus => Arc::new(opus::Opus),
         }
     }
 }

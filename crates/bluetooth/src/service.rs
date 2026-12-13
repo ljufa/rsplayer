@@ -53,7 +53,7 @@ impl Default for BluetoothConfig {
         Self {
             adapter: "hci0".into(),
             alias: None,
-            codecs: CodecKind::ALL.to_vec(),
+            codecs: CodecKind::DEFAULT.to_vec(),
             on_stream_thread_start: None,
         }
     }

@@ -18,7 +18,7 @@
 //!   a jitter buffer in front of the host's audio output.
 //! - [`BluetoothEvent`]: connection, codec, stream and stats changes, for the host
 //!   to map onto its own events.
-//! - [`codec`]: one [`codec::A2dpCodec`] per codec (SBC, AAC).
+//! - [`codec`]: one [`codec::A2dpCodec`] per codec (SBC, AAC, Opus).
 //!   Adding a codec means adding an implementation and a [`CodecKind`] variant.
 //!
 //! Module map: `service` (start/stop, adapter, registration) → `endpoint`
