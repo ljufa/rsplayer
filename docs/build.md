@@ -42,16 +42,16 @@ The `cross` tool uses a container engine to manage the cross-compilation environ
 
 Install the necessary cargo tools for building the application and Linux packages:
 ```bash
-cargo install cross
-cargo install cargo-deb
-cargo install cargo-make
+cargo install cross --locked
+cargo install cargo-deb --locked
+cargo install cargo-make --locked
 ```
 
 ### 4. Dioxus CLI
 
 Install the Dioxus CLI for building the frontend:
 ```bash
-cargo install dioxus-cli
+cargo install dioxus-cli --locked
 ```
 
 ### 5. Node.js and npm
@@ -145,8 +145,8 @@ Windows builds must be compiled natively on a Windows machine (or a Windows GitH
 2. **Visual Studio Build Tools** or Visual Studio with the "Desktop development with C++" workload (needed by some C dependencies).
 3. **cargo-make** and **tauri-cli** (for the desktop app):
    ```powershell
-   cargo install cargo-make
-   cargo install tauri-cli --version "^2"
+   cargo install cargo-make --locked
+   cargo install tauri-cli --version "^2" --locked
    ```
 4. **Node.js** — required for the web UI CSS build step.
 5. **LLVM** — required for `bindgen` (ASIO). Install from [releases.llvm.org](https://releases.llvm.org/) or `choco install llvm`, then set `LIBCLANG_PATH` to its `bin` directory (e.g. `C:\Program Files\LLVM\bin`).
