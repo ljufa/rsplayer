@@ -51,17 +51,17 @@ use crate::rsp::device_capabilities::{fallback_rate_candidates, find_device_chan
 /// device's default is not one of them. More bits come first. At equal bits,
 /// integers come before float and signed before unsigned, as DACs take
 /// signed integers natively. F32 counts as 24 bits, its mantissa.
-const PCM_FALLBACK_FORMATS: [cpal::SampleFormat; 5] = [
+const PCM_FALLBACK_FORMATS: [cpal::SampleFormat; 6] = [
     cpal::SampleFormat::I32,
     cpal::SampleFormat::U32,
+    cpal::SampleFormat::I24,
     cpal::SampleFormat::F32,
     cpal::SampleFormat::I16,
     cpal::SampleFormat::U16,
 ];
 
 /// The device's default sample format if a PCM writer handles it, else the
-/// best supported one. Some ALSA `hw:` devices default to
-/// packed 24-bit (I24), which has no writer.
+/// best supported one.
 fn pcm_sample_format(device: &cpal::Device, default: cpal::SampleFormat) -> cpal::SampleFormat {
     if PCM_FALLBACK_FORMATS.contains(&default) {
         return default;
@@ -728,6 +728,7 @@ impl AudioOutput {
         let (stream, writer, ring_fill) = match sample_format {
             cpal::SampleFormat::F32 => build_pcm_variant!(f32),
             cpal::SampleFormat::I32 => build_pcm_variant!(i32),
+            cpal::SampleFormat::I24 => build_pcm_variant!(crate::rsp::s24::S24),
             cpal::SampleFormat::I16 => build_pcm_variant!(i16),
             cpal::SampleFormat::U16 => build_pcm_variant!(u16),
             cpal::SampleFormat::U32 => build_pcm_variant!(u32),

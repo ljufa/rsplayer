@@ -21,6 +21,7 @@ pub mod live_sink;
 mod playback_config;
 mod playback_context;
 pub mod player_service;
+mod s24;
 mod symphonia;
 pub mod sync_sink;
 pub mod tee;
