@@ -34,8 +34,9 @@ pub struct BluetoothConfig {
     /// Bluetooth name to set. `None` keeps the adapter's current name
     /// (`BlueZ` stores it persistently, so setting it outlives this process).
     pub alias: Option<String>,
-    /// Become discoverable and accept pairing. `None`: only already paired
-    /// (trusted) phones can connect.
+    /// Open a pairing window at start (discoverable, accepting pairing).
+    /// `None`: only already paired phones can connect until
+    /// [`BluetoothService::open_pairing`] opens a window.
     pub pairing: Option<PairingConfig>,
     /// Codecs to offer, registered in this order. SBC is mandatory for A2DP
     /// and should always be included.
@@ -101,12 +102,20 @@ struct AdapterBefore {
     discoverable_timeout: u32,
 }
 
+/// Set up by the first pairing window and kept until shutdown.
+struct Pairing {
+    before: AdapterBefore,
+    /// End of the current window, shared with the agent.
+    deadline: Arc<std::sync::Mutex<std::time::Instant>>,
+}
+
 pub struct BluetoothService {
     conn: Connection,
     adapter_path: String,
     endpoints: Vec<OwnedObjectPath>,
-    /// Set if a pairing window was opened.
-    adapter_before: Option<AdapterBefore>,
+    /// Set once a pairing window was opened.
+    pairing: tokio::sync::Mutex<Option<Pairing>>,
+    events: broadcast::Sender<BluetoothEvent>,
     shared: Arc<Shared>,
     player_watch: Option<tokio::task::JoinHandle<()>>,
 }
@@ -130,21 +139,20 @@ async fn delay_reporting(conn: &Connection, delay: Duration) -> Option<Duration>
     }
 }
 
-/// Register the pairing agent and make the adapter discoverable and pairable
-/// for the window. Returns the adapter settings to restore on shutdown.
-async fn open_pairing_window(
+/// Register the pairing agent, which accepts pairing until `deadline`.
+/// Returns the adapter settings to restore on shutdown.
+async fn set_up_pairing(
     conn: &Connection,
     adapter: &AdapterProxy<'_>,
-    pairing: PairingConfig,
     events: &broadcast::Sender<BluetoothEvent>,
+    deadline: Arc<std::sync::Mutex<std::time::Instant>>,
 ) -> Result<AdapterBefore> {
-    let window = Duration::from_secs(u64::from(pairing.discoverable_secs));
     conn.object_server()
         .at(
             AGENT_PATH,
             AutoAcceptAgent {
                 events: events.clone(),
-                deadline: std::time::Instant::now() + window,
+                deadline,
             },
         )
         .await?;
@@ -152,20 +160,11 @@ async fn open_pairing_window(
     let agent = ObjectPath::try_from(AGENT_PATH)?;
     agent_manager.register_agent(&agent, "NoInputNoOutput").await?;
     agent_manager.request_default_agent(&agent).await?;
-    let before = AdapterBefore {
+    Ok(AdapterBefore {
         pairable: adapter.pairable().await?,
         pairable_timeout: adapter.pairable_timeout().await?,
         discoverable_timeout: adapter.discoverable_timeout().await?,
-    };
-    // Both end with the window: BlueZ turns them off by itself.
-    adapter.set_pairable_timeout(pairing.discoverable_secs).await?;
-    adapter.set_pairable(true).await?;
-    adapter.set_discoverable_timeout(pairing.discoverable_secs).await?;
-    adapter.set_discoverable(true).await?;
-    let _ = events.send(BluetoothEvent::PairingWindow {
-        seconds: pairing.discoverable_secs,
-    });
-    Ok(before)
+    })
 }
 
 impl BluetoothService {
@@ -244,11 +243,6 @@ impl BluetoothService {
             endpoints.push(path);
         }
 
-        let adapter_before = match config.pairing {
-            Some(pairing) => Some(open_pairing_window(&conn, &adapter, pairing, &events).await?),
-            None => None,
-        };
-
         let player_watch = config
             .metadata
             .then(|| tokio::spawn(crate::player::watch(conn.clone(), adapter_path.clone(), events.clone())));
@@ -259,14 +253,111 @@ impl BluetoothService {
             name,
             codecs: config.codecs,
         });
-        Ok(Self {
+        let service = Self {
             conn,
             adapter_path,
             endpoints,
-            adapter_before,
+            pairing: tokio::sync::Mutex::new(None),
+            events,
             shared,
             player_watch,
-        })
+        };
+        if let Some(pairing) = config.pairing {
+            service.open_pairing(pairing.discoverable_secs).await?;
+        }
+        Ok(service)
+    }
+
+    async fn adapter(&self) -> Result<AdapterProxy<'_>> {
+        Ok(AdapterProxy::builder(&self.conn).path(self.adapter_path.as_str())?.build().await?)
+    }
+
+    /// Become discoverable and accept new phones for `seconds`. A window
+    /// that is open already starts again. Sends
+    /// [`BluetoothEvent::PairingWindow`].
+    pub async fn open_pairing(&self, seconds: u32) -> Result<()> {
+        let adapter = self.adapter().await?;
+        let mut pairing = self.pairing.lock().await;
+        let deadline = std::time::Instant::now() + Duration::from_secs(u64::from(seconds));
+        if let Some(pairing) = pairing.as_ref() {
+            *pairing.deadline.lock().expect("lock poisoned") = deadline;
+        } else {
+            let shared_deadline = Arc::new(std::sync::Mutex::new(deadline));
+            let before = set_up_pairing(&self.conn, &adapter, &self.events, shared_deadline.clone()).await?;
+            *pairing = Some(Pairing {
+                before,
+                deadline: shared_deadline,
+            });
+        }
+        // Off first, so BlueZ starts both timeouts again. Both end with the
+        // window: BlueZ turns them off by itself.
+        adapter.set_discoverable(false).await?;
+        adapter.set_pairable(false).await?;
+        adapter.set_pairable_timeout(seconds).await?;
+        adapter.set_pairable(true).await?;
+        adapter.set_discoverable_timeout(seconds).await?;
+        adapter.set_discoverable(true).await?;
+        log::info!("pairing window open for {seconds} s");
+        let _ = self.events.send(BluetoothEvent::PairingWindow { seconds });
+        Ok(())
+    }
+
+    /// End the pairing window now. Phones paired before still connect. Does
+    /// nothing if the window is closed already.
+    ///
+    /// The first call, without a window opened before, makes sure none is
+    /// open: the agent is registered (it refuses pairing and authorizes only
+    /// audio) and the adapter is made not pairable and not discoverable. The
+    /// adapter's settings are restored on shutdown.
+    pub async fn close_pairing(&self) -> Result<()> {
+        let adapter = self.adapter().await?;
+        let mut pairing = self.pairing.lock().await;
+        let now = std::time::Instant::now();
+        let was_open = if let Some(pairing) = pairing.as_ref() {
+            let mut deadline = pairing.deadline.lock().expect("lock poisoned");
+            if *deadline <= now {
+                return Ok(());
+            }
+            *deadline = now;
+            true
+        } else {
+            let deadline = Arc::new(std::sync::Mutex::new(now));
+            let before = set_up_pairing(&self.conn, &adapter, &self.events, deadline.clone()).await?;
+            *pairing = Some(Pairing { before, deadline });
+            false
+        };
+        adapter.set_discoverable(false).await?;
+        adapter.set_pairable(false).await?;
+        if was_open {
+            log::info!("pairing window closed");
+            let _ = self.events.send(BluetoothEvent::PairingWindow { seconds: 0 });
+        } else {
+            log::info!("not accepting new pairings");
+        }
+        Ok(())
+    }
+
+    /// How many devices are paired with the adapter.
+    pub async fn paired_devices(&self) -> Result<usize> {
+        let manager = zbus::fdo::ObjectManagerProxy::builder(&self.conn)
+            .destination("org.bluez")?
+            .path("/")?
+            .build()
+            .await?;
+        let prefix = format!("{}/", self.adapter_path);
+        let mut paired = 0;
+        for (path, interfaces) in manager.get_managed_objects().await? {
+            let is_paired = interfaces
+                .iter()
+                .find(|(name, _)| name.as_str() == "org.bluez.Device1")
+                .and_then(|(_, props)| props.get("Paired"))
+                .and_then(|value| bool::try_from(value).ok())
+                .unwrap_or(false);
+            if path.as_str().starts_with(&prefix) && is_paired {
+                paired += 1;
+            }
+        }
+        Ok(paired)
     }
 
     /// Control the connected phone's player (all phones, if several).
@@ -316,9 +407,9 @@ impl BluetoothService {
                 let _ = media.unregister_endpoint(&path.as_ref()).await;
             }
         }
-        if let Some(before) = self.adapter_before {
-            let adapter = async { AdapterProxy::builder(&self.conn).path(self.adapter_path.as_str())?.build().await };
-            if let Ok(adapter) = adapter.await {
+        let pairing = self.pairing.lock().await.take();
+        if let Some(Pairing { before, .. }) = pairing {
+            if let Ok(adapter) = self.adapter().await {
                 let _ = adapter.set_discoverable(false).await;
                 let _ = adapter.set_discoverable_timeout(before.discoverable_timeout).await;
                 let _ = adapter.set_pairable_timeout(before.pairable_timeout).await;

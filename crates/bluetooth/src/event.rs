@@ -42,7 +42,8 @@ pub enum BluetoothEvent {
         name: String,
         codecs: Vec<CodecKind>,
     },
-    /// Discoverable and accepting pairing for this long.
+    /// Discoverable and accepting pairing for this long. 0: the window was
+    /// closed early.
     PairingWindow {
         seconds: u32,
     },

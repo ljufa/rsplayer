@@ -64,6 +64,17 @@ impl BluetoothInput {
         #[cfg(not(all(target_os = "linux", feature = "bluetooth")))]
         None
     }
+
+    /// Accept new phones for `seconds`, or stop accepting them (`None`).
+    #[allow(clippy::unused_self)]
+    pub fn set_pairing(&self, seconds: Option<u32>) {
+        #[cfg(all(target_os = "linux", feature = "bluetooth"))]
+        if let Some(handle) = &self.handle {
+            handle.set_pairing(seconds);
+        }
+        #[cfg(not(all(target_os = "linux", feature = "bluetooth")))]
+        let _ = seconds;
+    }
 }
 
 /// Starts the Bluetooth service and handles its events.

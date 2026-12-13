@@ -42,7 +42,7 @@ use api_models::player::Song;
 use api_models::settings::BluetoothSettings;
 use api_models::state::{BluetoothState, PlayerInfo, PlayerState, SongProgress, StateChangeEvent};
 use bluetooth::{
-    BluetoothConfig, BluetoothEvent, BluetoothService, CHANNELS, CodecInfo, CodecKind, PairingConfig, PcmSink, PcmSinkFactory, PlayStatus,
+    BluetoothConfig, BluetoothEvent, BluetoothService, CHANNELS, CodecInfo, CodecKind, PcmSink, PcmSinkFactory, PlayStatus,
     RemoteCommand, SinkStatus, StreamFormat, TrackInfo,
 };
 use log::{debug, info, warn};
@@ -69,6 +69,9 @@ enum Command {
     SetVolume(u8),
     /// Send the Bluetooth state to the UI.
     SendState,
+    /// Accept new phones for this many seconds.
+    OpenPairing(u32),
+    ClosePairing,
 }
 
 /// Shared between the handle, the event loop, the controller and the
@@ -291,6 +294,11 @@ impl Handle {
         }
         self.state.view.lock().expect("lock poisoned").codec.as_ref().map(player_info)
     }
+
+    /// Accept new phones for `seconds`, or stop accepting them (`None`).
+    pub fn set_pairing(&self, seconds: Option<u32>) {
+        self.state.command(seconds.map_or(Command::ClosePairing, Command::OpenPairing));
+    }
 }
 
 /// Starts the service and handles its events. Spawn it as a task.
@@ -349,6 +357,9 @@ impl Runner {
         // When to show local playback again after the phone's transport
         // closed, unless the phone connects again first (codec switch).
         let mut release_check: Option<tokio::time::Instant> = None;
+        // When the pairing window ends, to update the UI.
+        let mut pairing_end: Option<tokio::time::Instant> = None;
+        open_first_pairing(&service, &settings).await;
         loop {
             tokio::select! {
                 _ = &mut stop => break,
@@ -357,10 +368,21 @@ impl Runner {
                         match event {
                             BluetoothEvent::TransportClosed { .. } => release_check = Some(tokio::time::Instant::now() + RELEASE_DELAY),
                             BluetoothEvent::Connected { .. } => release_check = None,
+                            BluetoothEvent::PairingWindow { seconds } => {
+                                pairing_end = (seconds > 0).then(|| tokio::time::Instant::now() + Duration::from_secs(u64::from(seconds)));
+                            }
                             _ => {}
                         }
+                        // A phone paired or connected: the pairing window has
+                        // served its purpose. A phone that paired before and
+                        // pairs again only shows up as connecting, because
+                        // BlueZ still trusts it.
+                        let phone_arrived = matches!(event, BluetoothEvent::DeviceTrusted { .. } | BluetoothEvent::Connected { .. });
                         let was_in_charge = state.in_charge();
                         on_event(event, &state, &controller, volume.as_deref());
+                        if phone_arrived {
+                            on_command(Command::ClosePairing, &service, &state).await;
+                        }
                         if let Some(volume) = &volume {
                             // The phone takes over at RSPlayer's volume.
                             volume.activated(&state.inputs, INPUT_ID, was_in_charge);
@@ -386,6 +408,10 @@ impl Runner {
                     release_check = None;
                     release(&state);
                 }
+                () = tokio::time::sleep_until(pairing_end.unwrap_or_else(tokio::time::Instant::now)), if pairing_end.is_some() => {
+                    pairing_end = None;
+                    state.send_state(&state.view.lock().expect("lock poisoned"));
+                }
                 () = tokio::time::sleep_until(take_over_check.unwrap_or_else(tokio::time::Instant::now)), if take_over_check.is_some() => {
                     take_over_check = None;
                     let was_in_charge = state.in_charge();
@@ -394,10 +420,7 @@ impl Runner {
                         volume.activated(&state.inputs, INPUT_ID, was_in_charge);
                     }
                 }
-                Some(command) = commands_rx.recv() => match command {
-                    Command::SendState => state.send_state(&state.view.lock().expect("lock poisoned")),
-                    command => on_command(command, &service).await,
-                },
+                Some(command) = commands_rx.recv() => on_command(command, &service, &state).await,
             }
         }
         release(&state);
@@ -405,8 +428,8 @@ impl Runner {
     }
 }
 
-/// A command for the phone.
-async fn on_command(command: Command, service: &BluetoothService) {
+/// A command for the phone, or for pairing.
+async fn on_command(command: Command, service: &BluetoothService, state: &State) {
     match command {
         Command::Control(command) => {
             if let Err(e) = service.control(command).await {
@@ -418,8 +441,36 @@ async fn on_command(command: Command, service: &BluetoothService) {
                 debug!("Bluetooth: setting the phone's volume to {volume} failed: {e:#}");
             }
         }
-        // Handled by the event loop, which has the state.
-        Command::SendState => {}
+        Command::SendState => state.send_state(&state.view.lock().expect("lock poisoned")),
+        Command::OpenPairing(seconds) => {
+            if let Err(e) = service.open_pairing(seconds).await {
+                warn!("Bluetooth: opening the pairing window failed: {e:#}");
+                state.send(StateChangeEvent::NotificationError(format!("Bluetooth pairing: {e}")));
+            }
+        }
+        Command::ClosePairing => {
+            if let Err(e) = service.close_pairing().await {
+                warn!("Bluetooth: closing the pairing window failed: {e:#}");
+            }
+        }
+    }
+}
+
+/// Without any paired device, accept new phones right away, so the first
+/// phone can pair without a visit to the settings. Otherwise make sure the
+/// adapter takes no new pairings, whatever it was set to before. Then a
+/// window opens only from the settings page.
+async fn open_first_pairing(service: &BluetoothService, settings: &BluetoothSettings) {
+    let result = match service.paired_devices().await {
+        Ok(0) => service.open_pairing(settings.pairing_window()).await,
+        Ok(_) => service.close_pairing().await,
+        Err(e) => {
+            warn!("Bluetooth: could not list paired devices: {e:#}");
+            service.close_pairing().await
+        }
+    };
+    if let Err(e) = result {
+        warn!("Bluetooth: setting up pairing failed: {e:#}");
     }
 }
 
@@ -685,9 +736,8 @@ fn service_config(settings: &BluetoothSettings) -> BluetoothConfig {
     BluetoothConfig {
         adapter: settings.adapter.clone(),
         alias: Some(bluetooth_name(&settings.name)).filter(|n| !n.is_empty()),
-        pairing: (settings.pairing_window_secs > 0).then_some(PairingConfig {
-            discoverable_secs: settings.pairing_window_secs,
-        }),
+        // Opened by the runner if nothing is paired yet, and from the UI.
+        pairing: None,
         codecs,
         metadata: true,
         // Reported at connect until the measured latency replaces it: the

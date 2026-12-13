@@ -104,10 +104,11 @@ pub struct BluetoothSettings {
     /// and SBC.
     #[serde(default)]
     pub codecs: Vec<String>,
-    /// After the server starts, be discoverable and accept new phones for
-    /// this many seconds. 0: only phones paired before can connect.
+    /// How long a pairing window lasts: discoverable and accepting new
+    /// phones. Opened from the settings page, and at start while nothing is
+    /// paired. See [`BluetoothSettings::pairing_window`].
     #[serde(default = "default_bluetooth_pairing_secs")]
-    #[validate(range(max = BluetoothSettings::PAIRING_WINDOW_MAX_SECS))]
+    #[validate(range(min = BluetoothSettings::PAIRING_WINDOW_MIN_SECS, max = BluetoothSettings::PAIRING_WINDOW_MAX_SECS))]
     pub pairing_window_secs: u32,
     /// Delay of the equipment after the output (AV receiver, soundbar),
     /// added to the latency reported to phones for video sync.
@@ -129,8 +130,17 @@ pub struct BluetoothCodec {
 impl BluetoothSettings {
     /// Longest name, in characters (`BlueZ` keeps at most 247 bytes).
     pub const NAME_MAX_LEN: u64 = 247;
+    pub const PAIRING_WINDOW_MIN_SECS: u32 = 30;
     pub const PAIRING_WINDOW_MAX_SECS: u32 = 3600;
     pub const OUTPUT_DELAY_MAX_MS: u32 = 2000;
+
+    /// The pairing window in seconds, within the allowed range. Settings
+    /// from before the pairing button may hold 0.
+    #[must_use]
+    pub fn pairing_window(&self) -> u32 {
+        self.pairing_window_secs
+            .clamp(Self::PAIRING_WINDOW_MIN_SECS, Self::PAIRING_WINDOW_MAX_SECS)
+    }
 
     /// All codecs, in order of preference (the order they are offered in).
     /// Opus is not a default: offered next to other codecs it made the

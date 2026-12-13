@@ -5,12 +5,14 @@
 //! Anyone in radio range can pair during the window, as there is no PIN or
 //! confirmation step. The service also makes the adapter pairable only for
 //! the window (`PairableTimeout`). The deadline here covers a `BlueZ` that
-//! keeps it pairable anyway.
+//! keeps it pairable anyway. The service moves the deadline when it opens
+//! or closes a window.
 
 // The D-Bus interfaces below: zbus calls their methods as async (also the ones
 // that never await), and underscore parameters are part of BlueZ's signatures.
 #![allow(clippy::unused_async, clippy::unused_async_trait_impl, clippy::used_underscore_binding)]
 
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use tokio::sync::broadcast;
@@ -22,8 +24,8 @@ use crate::event::BluetoothEvent;
 
 pub struct AutoAcceptAgent {
     pub events: broadcast::Sender<BluetoothEvent>,
-    /// End of the pairing window.
-    pub deadline: Instant,
+    /// End of the pairing window, shared with the service.
+    pub deadline: Arc<Mutex<Instant>>,
 }
 
 /// `org.bluez.Error.*` replies.
@@ -36,8 +38,12 @@ pub enum AgentError {
 }
 
 impl AutoAcceptAgent {
+    fn window_open(&self) -> bool {
+        Instant::now() < *self.deadline.lock().expect("lock poisoned")
+    }
+
     fn check_window(&self, device: &OwnedObjectPath) -> Result<(), AgentError> {
-        if Instant::now() < self.deadline {
+        if self.window_open() {
             return Ok(());
         }
         log::warn!("rejected pairing with {}: the pairing window has ended", device.as_str());
@@ -132,7 +138,7 @@ impl AutoAcceptAgent {
             return Err(AgentError::Rejected(format!("service {uuid} not offered")));
         }
         log::info!("authorizing audio service {uuid} for {}", device.as_str());
-        if Instant::now() < self.deadline {
+        if self.window_open() {
             trust(conn, &device, &self.events).await;
         }
         Ok(())
@@ -153,16 +159,14 @@ mod tests {
     fn accepts_only_during_the_window() {
         let device = OwnedObjectPath::try_from("/org/bluez/hci0/dev_00_11_22_33_44_55").unwrap();
         let (events, _) = broadcast::channel(1);
-        let open = AutoAcceptAgent {
-            events: events.clone(),
-            deadline: Instant::now() + Duration::from_secs(60),
-        };
-        assert!(open.check_window(&device).is_ok());
-        let closed = AutoAcceptAgent {
+        let agent = AutoAcceptAgent {
             events,
-            deadline: Instant::now().checked_sub(Duration::from_secs(1)).unwrap(),
+            deadline: Arc::new(Mutex::new(Instant::now() + Duration::from_secs(60))),
         };
-        assert!(matches!(closed.check_window(&device), Err(AgentError::Rejected(_))));
+        assert!(agent.check_window(&device).is_ok());
+        // The service closes the window early.
+        *agent.deadline.lock().unwrap() = Instant::now();
+        assert!(matches!(agent.check_window(&device), Err(AgentError::Rejected(_))));
     }
 
     #[test]

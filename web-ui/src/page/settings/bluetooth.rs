@@ -1,16 +1,20 @@
 //! Settings section of the Bluetooth input (phones play through `RSPlayer`).
 
+use api_models::common::{BluetoothCommand, UserCommand};
 use api_models::settings::{BluetoothCodec, BluetoothSettings, Settings};
 use dioxus::prelude::*;
+use web_sys::WebSocket;
 
 use super::{SettingsSection, ToggleRow};
-use crate::state::AppState;
+use crate::{hooks::ws_send, state::AppState};
 
 const OPUS: &str = "opus";
 const OPUS_WARNING: &str = "Opus: phones may switch codec right after playback starts, which interrupts the audio for about a second.";
 
+/// `on_save` for what applies at once (the pairing window), `on_save_restart`
+/// for what needs a restart.
 #[component]
-pub fn BluetoothSection(settings: Signal<Settings>, on_save_restart: EventHandler<()>) -> Element {
+pub fn BluetoothSection(settings: Signal<Settings>, on_save: EventHandler<()>, on_save_restart: EventHandler<()>) -> Element {
     let state = use_context::<AppState>();
     let s = settings.read().bluetooth_settings.clone();
     let codecs = settings.read().bluetooth_settings.offered_codecs();
@@ -53,8 +57,8 @@ pub fn BluetoothSection(settings: Signal<Settings>, on_save_restart: EventHandle
                             } else {
                                 p { class: "opacity-60", "Ready, no phone connected." }
                             }
-                            if let Some(secs) = live.pairing_secs {
-                                p { class: "text-info", "Accepting new phones for {secs} more seconds." }
+                            if live.ready {
+                                PairingRow { pairing_secs: live.pairing_secs }
                             }
                         }
                     }
@@ -77,23 +81,25 @@ pub fn BluetoothSection(settings: Signal<Settings>, on_save_restart: EventHandle
                         }
                         div { class: "form-control",
                             label { class: "label",
-                                span { class: "label-text font-medium", "Pairing window (seconds after start)" }
+                                span { class: "label-text font-medium", "Pairing window (seconds)" }
                             }
                             input {
                                 class: "input input-sm input-bordered w-full",
                                 r#type: "number",
-                                min: "0",
+                                min: "{BluetoothSettings::PAIRING_WINDOW_MIN_SECS}",
                                 max: "{BluetoothSettings::PAIRING_WINDOW_MAX_SECS}",
                                 value: "{s.pairing_window_secs}",
                                 onchange: move |e: Event<FormData>| {
                                     if let Ok(v) = e.value().parse::<u32>() {
-                                        settings.write().bluetooth_settings.pairing_window_secs = v.min(BluetoothSettings::PAIRING_WINDOW_MAX_SECS);
-                                        on_save_restart.call(());
+                                        settings.write().bluetooth_settings.pairing_window_secs =
+                                            v.clamp(BluetoothSettings::PAIRING_WINDOW_MIN_SECS, BluetoothSettings::PAIRING_WINDOW_MAX_SECS);
+                                        // Read when a window opens: no restart needed.
+                                        on_save.call(());
                                     }
                                 },
                             }
                             p { class: "text-xs opacity-60 mt-1",
-                                "New phones can pair only this long after RSPlayer starts; paired phones connect any time. Anyone nearby can pair during the window. 0: no new phones."
+                                "How long new phones can pair after Pair new phone. Anyone nearby can pair during that time. Paired phones connect any time. While no device is paired, the window also opens when RSPlayer starts."
                             }
                         }
                         div { class: "form-control",
@@ -114,7 +120,7 @@ pub fn BluetoothSection(settings: Signal<Settings>, on_save_restart: EventHandle
                                 },
                             }
                             p { class: "text-xs opacity-60 mt-1",
-                                "Added to the delay reported to phones, so videos stay in sync with the sound. Raise it if the picture runs ahead (e.g. a DAC or amplifier with its own delay)."
+                                "Added to the delay reported to phones. Phones that use it delay the picture of videos by as much. Raise it if the picture runs ahead, for example with an amplifier that adds its own delay."
                             }
                         }
                         div { class: "form-control",
@@ -165,6 +171,53 @@ pub fn BluetoothSection(settings: Signal<Settings>, on_save_restart: EventHandle
                     }
                 }
             },
+        }
+    }
+}
+
+/// Lets new phones pair, and shows how long they still can.
+#[component]
+fn PairingRow(pairing_secs: Option<u32>) -> Element {
+    let ws = use_context::<Signal<Option<WebSocket>>>();
+    // The server sends the time left when the window opens or closes. The
+    // countdown runs here.
+    let mut ends_at = use_signal(|| None::<f64>);
+    let mut now = use_signal(js_sys::Date::now);
+    use_effect(use_reactive!(|pairing_secs| {
+        ends_at.set(pairing_secs.map(|secs| f64::from(secs).mul_add(1000.0, js_sys::Date::now())));
+        now.set(js_sys::Date::now());
+    }));
+    use_future(move || async move {
+        loop {
+            gloo_timers::future::TimeoutFuture::new(1_000).await;
+            if ends_at.peek().is_some() {
+                now.set(js_sys::Date::now());
+            }
+        }
+    });
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let left = ends_at()
+        .map(|end| ((end - now()) / 1000.0).ceil().max(0.0) as u64)
+        .filter(|secs| *secs > 0);
+    rsx! {
+        div { class: "flex items-center gap-3 pt-1",
+            if let Some(secs) = left {
+                p { class: "text-info flex-1",
+                    "Open for pairing, {secs / 60}:{secs % 60:02} left."
+                }
+                button {
+                    class: "btn btn-sm btn-outline",
+                    onclick: move |_| ws_send(&ws, &UserCommand::Bluetooth(BluetoothCommand::StopPairing)),
+                    "Stop"
+                }
+            } else {
+                p { class: "opacity-60 flex-1", "Only paired phones can connect." }
+                button {
+                    class: "btn btn-sm btn-primary",
+                    onclick: move |_| ws_send(&ws, &UserCommand::Bluetooth(BluetoothCommand::StartPairing)),
+                    "Pair new phone"
+                }
+            }
         }
     }
 }

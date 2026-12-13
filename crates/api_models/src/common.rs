@@ -133,12 +133,22 @@ pub enum UserCommand {
     Storage(StorageCommand),
     System(SystemRequest),
     Multiroom(MultiroomCommand),
+    Bluetooth(BluetoothCommand),
     Podcast(crate::podcast::PodcastCommand),
     Scrobble(crate::scrobble::ScrobbleCommand),
     /// Whether this websocket client wants `VUEvent`s. Off until a client asks,
     /// so clients that show no visualizer don't get ~10 messages a second.
     /// Handled per connection by the websocket loop, not by the command handler.
     SubscribeVuEvents(bool),
+}
+
+/// Bluetooth input (phones play through this player).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum BluetoothCommand {
+    /// Accept new phones for the configured pairing window.
+    StartPairing,
+    /// Stop accepting new phones now.
+    StopPairing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

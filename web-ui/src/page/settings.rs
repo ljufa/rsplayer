@@ -348,7 +348,11 @@ pub fn SettingsPage() -> Element {
 
             // ── Bluetooth input (servers built with it, on Linux) ────────────
             if settings.read().bluetooth_available {
-                bluetooth::BluetoothSection { settings, on_save_restart: move |()| auto_save_restart() }
+                bluetooth::BluetoothSection {
+                    settings,
+                    on_save: move |()| auto_save(),
+                    on_save_restart: move |()| auto_save_restart(),
+                }
             }
 
             // ── Playback section ─────────────────────────────────────────────
