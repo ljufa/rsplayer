@@ -22,12 +22,18 @@
 //!   a jitter buffer in front of the host's audio output.
 //! - [`BluetoothEvent`]: connection, codec, stream and stats changes, for the host
 //!   to map onto its own events.
+//! - Track metadata and play status from the phone (AVRCP): [`TrackInfo`],
+//!   [`PlayStatus`] in [`BluetoothEvent::TrackChanged`], `PlaybackStatus` and
+//!   `Progress`.
+//! - Remote control, host → phone: [`BluetoothService::control`] with a
+//!   [`RemoteCommand`].
 //! - [`codec`]: one [`codec::A2dpCodec`] per codec (SBC, AAC, Opus, aptX, aptX HD).
 //!   Adding a codec means adding an implementation and a [`CodecKind`] variant.
 //!
 //! Module map: `service` (start/stop, adapter, registration) → `endpoint`
 //! (`BlueZ` `MediaEndpoint1` per codec, transport watcher) → `session` (one
-//! stream on its own thread) → `rtp` + `codec::*` → sink.
+//! stream on its own thread) → `rtp` + `codec::*` → sink. Alongside runs
+//! `player` (AVRCP metadata).
 //!
 //! Linux only. On other targets the crate is empty.
 #![cfg(target_os = "linux")]
@@ -37,6 +43,7 @@ mod bluez;
 pub mod codec;
 mod endpoint;
 mod event;
+mod player;
 mod rtp;
 mod service;
 mod session;
@@ -44,5 +51,6 @@ mod sink;
 
 pub use codec::CodecKind;
 pub use event::{BluetoothEvent, CodecInfo, StreamStats};
+pub use player::{PlayStatus, RemoteCommand, TrackInfo};
 pub use service::{BluetoothConfig, BluetoothService, PairingConfig, ThreadStartHook};
 pub use sink::{CHANNELS, PcmSink, PcmSinkFactory, SinkStatus, StreamFormat};

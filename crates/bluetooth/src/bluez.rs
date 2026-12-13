@@ -1,11 +1,11 @@
 //! `BlueZ` D-Bus proxies (the parts of the `BlueZ` API this crate calls).
 //!
 //! Reference: `BlueZ` `doc/org.bluez.*.rst` (Adapter1, Media1, `MediaEndpoint1`,
-//! `MediaTransport1`, `AgentManager1`, Agent1, Device1).
+//! `MediaTransport1`, `MediaPlayer1`, `AgentManager1`, Agent1, Device1).
 
 use std::collections::HashMap;
 
-use zbus::zvariant::{ObjectPath, OwnedFd, OwnedObjectPath, Value};
+use zbus::zvariant::{ObjectPath, OwnedFd, OwnedObjectPath, OwnedValue, Value};
 
 /// A2DP sink service class UUID: we *receive* audio.
 pub const A2DP_SINK_UUID: &str = "0000110b-0000-1000-8000-00805f9b34fb";
@@ -79,4 +79,30 @@ pub trait MediaTransport {
     fn configuration(&self) -> zbus::Result<Vec<u8>>;
     #[zbus(property)]
     fn device(&self) -> zbus::Result<OwnedObjectPath>;
+}
+
+/// The phone's media player (AVRCP), `/org/bluez/hciN/dev_…/playerN`.
+#[zbus::proxy(interface = "org.bluez.MediaPlayer1", default_service = "org.bluez")]
+pub trait MediaPlayer {
+    /// Title, Artist, Album and Genre are strings. `TrackNumber`, `NumberOfTracks` and Duration (ms) are u32.
+    #[zbus(property)]
+    fn track(&self) -> zbus::Result<HashMap<String, OwnedValue>>;
+    /// "playing" | "stopped" | "paused" | "forward-seek" | "reverse-seek" | "error"
+    #[zbus(property)]
+    fn status(&self) -> zbus::Result<String>;
+    /// Milliseconds, updated by the phone only now and then.
+    #[zbus(property)]
+    fn position(&self) -> zbus::Result<u32>;
+    #[zbus(property)]
+    fn device(&self) -> zbus::Result<OwnedObjectPath>;
+
+    fn play(&self) -> zbus::Result<()>;
+    fn pause(&self) -> zbus::Result<()>;
+    fn stop(&self) -> zbus::Result<()>;
+    fn next(&self) -> zbus::Result<()>;
+    fn previous(&self) -> zbus::Result<()>;
+    /// Runs until another method is called.
+    fn fast_forward(&self) -> zbus::Result<()>;
+    /// Runs until another method is called.
+    fn rewind(&self) -> zbus::Result<()>;
 }

@@ -15,6 +15,7 @@ use crate::bluez::{A2DP_SINK_UUID, AdapterProxy, AgentManagerProxy, MediaProxy};
 use crate::codec::CodecKind;
 use crate::endpoint::{Endpoint, Shared};
 use crate::event::BluetoothEvent;
+use crate::player::RemoteCommand;
 use crate::sink::PcmSinkFactory;
 
 const ENDPOINT_BASE: &str = "/rs/bluetooth/a2dp_sink";
@@ -37,6 +38,8 @@ pub struct BluetoothConfig {
     /// Codecs to offer, registered in this order. SBC is mandatory for A2DP
     /// and should always be included.
     pub codecs: Vec<CodecKind>,
+    /// Follow the phone's track metadata and play status (AVRCP).
+    pub metadata: bool,
     /// Run at the start of every stream thread (one per stream: socket
     /// read, decode, push to the sink). `None`: the thread keeps the
     /// process's scheduling.
@@ -50,6 +53,7 @@ impl std::fmt::Debug for BluetoothConfig {
             .field("alias", &self.alias)
             .field("pairing", &self.pairing)
             .field("codecs", &self.codecs)
+            .field("metadata", &self.metadata)
             .field("on_stream_thread_start", &self.on_stream_thread_start.is_some())
             .finish()
     }
@@ -62,6 +66,7 @@ impl Default for BluetoothConfig {
             alias: None,
             pairing: None,
             codecs: CodecKind::defaults(),
+            metadata: true,
             on_stream_thread_start: None,
         }
     }
@@ -88,6 +93,7 @@ pub struct BluetoothService {
     /// Set if a pairing window was opened.
     adapter_before: Option<AdapterBefore>,
     shared: Arc<Shared>,
+    player_watch: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// Register the pairing agent and make the adapter discoverable and pairable
@@ -197,6 +203,10 @@ impl BluetoothService {
             None => None,
         };
 
+        let player_watch = config
+            .metadata
+            .then(|| tokio::spawn(crate::player::watch(conn.clone(), adapter_path.clone(), events.clone())));
+
         let _ = events.send(BluetoothEvent::Ready {
             adapter: config.adapter,
             address,
@@ -209,11 +219,26 @@ impl BluetoothService {
             endpoints,
             adapter_before,
             shared,
+            player_watch,
         })
+    }
+
+    /// Control the connected phone's player (all phones, if several).
+    pub async fn control(&self, command: RemoteCommand) -> Result<()> {
+        let players = crate::player::control(&self.conn, &self.adapter_path, command)
+            .await
+            .with_context(|| format!("sending {command:?} to the phone"))?;
+        if players == 0 {
+            bail!("no phone player connected (AVRCP)");
+        }
+        Ok(())
     }
 
     /// Unregister everything and stop running sessions.
     pub async fn shutdown(self) {
+        if let Some(task) = &self.player_watch {
+            task.abort();
+        }
         self.shared.stop_all();
         let media = async { MediaProxy::builder(&self.conn).path(self.adapter_path.as_str())?.build().await };
         if let Ok(media) = media.await {

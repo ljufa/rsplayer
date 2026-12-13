@@ -1,7 +1,10 @@
 //! Events for the host, as plain data. A host maps them onto its own event
 //! model.
 
+use std::time::Duration;
+
 use crate::codec::CodecKind;
+use crate::player::{PlayStatus, TrackInfo};
 use crate::sink::{SinkStatus, StreamFormat};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +64,23 @@ pub enum BluetoothEvent {
     /// switching codec (then a `Connected` with the new codec follows).
     TransportClosed {
         device: String,
+    },
+    /// Track metadata from the phone (AVRCP).
+    TrackChanged {
+        device: String,
+        track: TrackInfo,
+    },
+    /// Play status on the phone, with the position at that moment.
+    PlaybackStatus {
+        device: String,
+        status: PlayStatus,
+        position: Duration,
+    },
+    /// Once a second while playing, interpolated between the phone's updates.
+    Progress {
+        device: String,
+        position: Duration,
+        duration: Option<Duration>,
     },
     /// Periodic (every 10 s) and at the end of each streaming session.
     Stats {
