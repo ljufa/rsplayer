@@ -5,6 +5,10 @@
 //! v1.4.1](https://www.bluetooth.com/specifications/specs/advanced-audio-distribution-profile/).
 
 mod aac;
+#[cfg(feature = "aptx")]
+mod aptx;
+#[cfg(feature = "aptx")]
+mod aptx_lib;
 mod latm;
 mod opus;
 mod sbc;
@@ -20,10 +24,13 @@ pub enum CodecKind {
     Aac,
     /// Google's A2DP vendor codec, as sent by Android.
     Opus,
+    /// Needs the `aptx` feature and libfreeaptx / libopenaptx at runtime.
+    Aptx,
+    AptxHd,
 }
 
 impl CodecKind {
-    pub const ALL: [CodecKind; 3] = [CodecKind::Opus, CodecKind::Aac, CodecKind::Sbc];
+    pub const ALL: [CodecKind; 5] = [CodecKind::AptxHd, CodecKind::Aptx, CodecKind::Opus, CodecKind::Aac, CodecKind::Sbc];
     /// Offered unless configured otherwise. Opus is left out: offered next to
     /// other codecs it made both Android phones tested switch codec about a
     /// second into a stream, and each switch interrupts the audio for about
@@ -32,7 +39,27 @@ impl CodecKind {
     /// without aptX picked Opus and switched to AAC. Other phones may behave
     /// differently again. With Opus alone the Pixel 10 Pro stayed on Opus, but
     /// then devices without Opus cannot connect (SBC is mandatory in A2DP).
-    pub const DEFAULT: [CodecKind; 2] = [CodecKind::Aac, CodecKind::Sbc];
+    /// aptX HD and aptX come first where available (see [`Self::defaults`]).
+    pub const DEFAULT: [CodecKind; 4] = [CodecKind::AptxHd, CodecKind::Aptx, CodecKind::Aac, CodecKind::Sbc];
+
+    /// [`Self::DEFAULT`] without the codecs this build or system cannot decode.
+    pub fn defaults() -> Vec<CodecKind> {
+        Self::DEFAULT.into_iter().filter(|k| k.available().is_ok()).collect()
+    }
+
+    /// Whether this codec can be decoded here: aptX needs the `aptx` feature
+    /// and the system library.
+    pub fn available(self) -> Result<(), String> {
+        match self {
+            CodecKind::Aptx | CodecKind::AptxHd => {
+                #[cfg(feature = "aptx")]
+                return aptx::available().map_err(str::to_owned);
+                #[cfg(not(feature = "aptx"))]
+                return Err("built without the `aptx` feature".into());
+            }
+            _ => Ok(()),
+        }
+    }
 
     /// A2DP codec id (A2DP spec 4.2.5, values from Bluetooth Assigned
     /// Numbers). 0xFF is a vendor codec, identified by vendor and codec id in
@@ -41,7 +68,7 @@ impl CodecKind {
         match self {
             CodecKind::Sbc => 0x00,
             CodecKind::Aac => 0x02,
-            CodecKind::Opus => 0xff,
+            CodecKind::Opus | CodecKind::Aptx | CodecKind::AptxHd => 0xff,
         }
     }
 
@@ -50,6 +77,8 @@ impl CodecKind {
             CodecKind::Sbc => "SBC",
             CodecKind::Aac => "AAC",
             CodecKind::Opus => "Opus",
+            CodecKind::Aptx => "aptX",
+            CodecKind::AptxHd => "aptX HD",
         }
     }
 
@@ -59,6 +88,8 @@ impl CodecKind {
             CodecKind::Sbc => "sbc",
             CodecKind::Aac => "aac",
             CodecKind::Opus => "opus",
+            CodecKind::Aptx => "aptx",
+            CodecKind::AptxHd => "aptx_hd",
         }
     }
 
@@ -75,6 +106,12 @@ impl CodecKind {
             CodecKind::Sbc => Arc::new(sbc::Sbc),
             CodecKind::Aac => Arc::new(aac::Aac),
             CodecKind::Opus => Arc::new(opus::Opus),
+            #[cfg(feature = "aptx")]
+            CodecKind::Aptx => Arc::new(aptx::Aptx::classic()),
+            #[cfg(feature = "aptx")]
+            CodecKind::AptxHd => Arc::new(aptx::Aptx::hd()),
+            #[cfg(not(feature = "aptx"))]
+            CodecKind::Aptx | CodecKind::AptxHd => Arc::new(Unavailable(self)),
         }
     }
 }
@@ -90,6 +127,36 @@ pub trait A2dpCodec: Send + Sync {
     fn stream_format(&self, config: &[u8]) -> Option<StreamFormat>;
     fn describe(&self, config: &[u8]) -> String;
     fn new_decoder(&self, config: &[u8]) -> anyhow::Result<Box<dyn PacketDecoder>>;
+    /// Whether media packets start with an RTP header (all but aptX classic).
+    fn uses_rtp(&self) -> bool {
+        true
+    }
+}
+
+/// Placeholder for codecs compiled out. Never registered, see `available`.
+#[cfg(not(feature = "aptx"))]
+struct Unavailable(CodecKind);
+
+#[cfg(not(feature = "aptx"))]
+impl A2dpCodec for Unavailable {
+    fn kind(&self) -> CodecKind {
+        self.0
+    }
+    fn capabilities(&self) -> Vec<u8> {
+        Vec::new()
+    }
+    fn select_configuration(&self, _: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+    fn stream_format(&self, _: &[u8]) -> Option<StreamFormat> {
+        None
+    }
+    fn describe(&self, _: &[u8]) -> String {
+        format!("{} (unavailable)", self.0.name())
+    }
+    fn new_decoder(&self, _: &[u8]) -> anyhow::Result<Box<dyn PacketDecoder>> {
+        anyhow::bail!("{} needs the `aptx` feature", self.0.name())
+    }
 }
 
 /// Turns RTP payloads (RTP header already removed) into interleaved stereo

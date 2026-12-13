@@ -1,7 +1,7 @@
 //! Where decoded audio goes. Implemented by the host.
 
 /// Decoded audio is always interleaved stereo f32 in -1.0..=1.0. Mono streams
-/// are duplicated.
+/// are duplicated. Float keeps aptX HD's 24 bits.
 pub const CHANNELS: u16 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

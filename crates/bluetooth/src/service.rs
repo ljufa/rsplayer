@@ -53,7 +53,7 @@ impl Default for BluetoothConfig {
         Self {
             adapter: "hci0".into(),
             alias: None,
-            codecs: CodecKind::DEFAULT.to_vec(),
+            codecs: CodecKind::defaults(),
             on_stream_thread_start: None,
         }
     }
@@ -74,6 +74,11 @@ impl BluetoothService {
     ) -> Result<Self> {
         if config.codecs.is_empty() {
             bail!("no codecs configured");
+        }
+        for kind in &config.codecs {
+            if let Err(e) = kind.available() {
+                bail!("{} is not available: {e}", kind.name());
+            }
         }
         let adapter_path = format!("/org/bluez/{}", config.adapter);
         let conn = Connection::system().await.context("connecting to the system D-Bus")?;

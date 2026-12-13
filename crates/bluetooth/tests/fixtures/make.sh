@@ -1,5 +1,5 @@
 #!/bin/sh
-# Regenerate the decoder fixtures (SBC, AAC) with ffmpeg.
+# Regenerate the decoder fixtures (SBC, AAC, aptX) with ffmpeg.
 set -e
 cd "$(dirname "$0")"
 ffmpeg -hide_banner -loglevel error -y \
@@ -19,3 +19,11 @@ ffmpeg -hide_banner -loglevel error -y \
   -f lavfi -i "sine=frequency=1000:sample_rate=44100:duration=1" \
   -filter_complex "[0][1]amerge=inputs=2" -ac 2 -c:a aac -profile:a aac_low -b:a 256k -f latm sine.latm
 ffmpeg -hide_banner -loglevel error -y -f loas -i sine.latm -f s16le -ac 2 sine_latm_ffmpeg.s16
+# aptX and aptX HD (raw codewords; A2DP sends aptX without RTP, aptX HD with RTP)
+for codec in aptx aptx_hd; do
+  ffmpeg -hide_banner -loglevel error -y \
+    -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=1" \
+    -f lavfi -i "sine=frequency=1000:sample_rate=44100:duration=1" \
+    -filter_complex "[0][1]amerge=inputs=2" -ac 2 -c:a $codec -f $codec sine.$codec
+  ffmpeg -hide_banner -loglevel error -y -f $codec -i sine.$codec -f s16le -ac 2 sine_${codec}_ffmpeg.s16
+done

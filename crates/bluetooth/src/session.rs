@@ -82,6 +82,7 @@ fn stream(session: Session, sink: &mut dyn PcmSink) -> Result<()> {
         session.read_mtu
     );
     let mut decoder = session.codec.new_decoder(&session.config)?;
+    let uses_rtp = session.codec.uses_rtp();
     // BlueZ hands the transport over non-blocking: reads must block (up to
     // the receive timeout below), or this loop spins on EAGAIN.
     let flags = rustix::fs::fcntl_getfl(&session.fd)?;
@@ -95,12 +96,7 @@ fn stream(session: Session, sink: &mut dyn PcmSink) -> Result<()> {
     let mut pcm = Vec::with_capacity(8192);
     let mut last_seq: Option<u16> = None;
     let rate = session.codec.stream_format(&session.config).map_or(48_000, |f| f.sample_rate);
-    // (timestamp, decoded frames) of the previous packet, for skip detection.
-    // The first packet is only a reference: it decodes short (codec latency).
-    let mut last_ts: Option<(u32, u32)> = None;
-    let mut ts_packets = 0u32;
-    let mut skipped_frames = 0u64;
-    let mut timing_logged = 0;
+    let mut skips = SkipCounter::new(rate);
     let mut last_arrival: Option<Instant> = None;
     let mut stats = StreamStats::default();
     let mut last_report = Instant::now();
@@ -139,36 +135,33 @@ fn stream(session: Session, sink: &mut dyn PcmSink) -> Result<()> {
             }
         };
 
-        let Some(rtp) = rtp::parse(&packet[..n]) else {
-            stats.bad_packets += 1;
-            continue;
+        let mut timestamp = None;
+        let payload = if uses_rtp {
+            let Some(rtp) = rtp::parse(&packet[..n]) else {
+                stats.bad_packets += 1;
+                continue;
+            };
+            stats.lost_packets += lost_before(&mut last_seq, rtp.sequence);
+            timestamp = Some(rtp.timestamp);
+            rtp.payload
+        } else {
+            // aptX classic: bare codewords, no sequence numbers (losses show
+            // up as decode errors when the decoder resynchronises).
+            &packet[..n]
         };
-        stats.lost_packets += lost_before(&mut last_seq, rtp.sequence);
 
         pcm.clear();
-        match decoder.decode(rtp.payload, &mut pcm) {
+        match decoder.decode(payload, &mut pcm) {
             Ok(()) | Err(DecodeError::Incomplete) => stats.packets += 1,
             Err(DecodeError::Bad(e)) => {
                 log::debug!("decode error: {e}");
                 stats.decode_errors += 1;
             }
         }
-        let frames = u32::try_from(pcm.len() / 2).unwrap_or(u32::MAX);
-        if let Some((prev_ts, prev_frames)) = last_ts {
-            let delta = rtp.timestamp.wrapping_sub(prev_ts);
-            if timing_logged < 5 {
-                timing_logged += 1;
-                log::debug!("RTP timestamp +{delta}, previous packet decoded to {prev_frames} frames");
-            }
-            // Ignore the first packet (codec latency) and packets that
-            // decoded to nothing (fragments).
-            if ts_packets >= 2 && prev_frames > 0 && delta > prev_frames && delta < rate {
-                skipped_frames += u64::from(delta - prev_frames);
-                stats.sender_skipped_ms = skipped_frames * 1000 / u64::from(rate);
-            }
+        if let Some(ts) = timestamp {
+            skips.packet(ts, u32::try_from(pcm.len() / 2).unwrap_or(u32::MAX));
+            stats.sender_skipped_ms = skips.skipped_ms();
         }
-        last_ts = Some((rtp.timestamp, frames));
-        ts_packets = ts_packets.saturating_add(1);
         if !pcm.is_empty() {
             sink.push(&pcm);
         }
@@ -182,9 +175,122 @@ fn stream(session: Session, sink: &mut dyn PcmSink) -> Result<()> {
     Ok(())
 }
 
+/// Audio the sender skipped, from the RTP timestamps.
+///
+/// RTP timestamps count samples (RFC 3550, for Opus RFC 7587 at 48 kHz). The
+/// step from one packet to the next is then the number of frames the
+/// previous packet decoded to, and a larger step is audio the sender
+/// dropped, for example when its radio could not keep up.
+///
+/// Not every sender counts samples. Android's Opus encoder for A2DP counts
+/// packets: the timestamp goes up by 1 per packet while each packet decodes
+/// to 960 frames (20 ms). A step smaller than the decoded frames is never a
+/// skip, so such a stream counts no skips, and skips from such a sender go
+/// unnoticed. Playback does not depend on the timestamps: the decoded audio
+/// goes to the sink as it comes.
+///
+/// Not counted either:
+/// - the step after the first packet: the first packet decodes short (codec
+///   latency, AAC and Opus)
+/// - the step after a packet that decoded to nothing (a fragment)
+/// - a step of a second or more: a jump (the sender restarted its clock),
+///   not a skip
+///
+/// The first steps are logged at debug level, to see which clock a sender
+/// uses.
+struct SkipCounter {
+    rate: u32,
+    /// Timestamp and decoded frames of the previous packet.
+    previous: Option<(u32, u32)>,
+    packets: u32,
+    skipped_frames: u64,
+}
+
+/// How many timestamp steps are logged at the start of a stream.
+const LOGGED_STEPS: u32 = 5;
+
+impl SkipCounter {
+    const fn new(rate: u32) -> Self {
+        Self {
+            rate,
+            previous: None,
+            packets: 0,
+            skipped_frames: 0,
+        }
+    }
+
+    /// A packet with RTP timestamp `timestamp` decoded to `frames` frames.
+    fn packet(&mut self, timestamp: u32, frames: u32) {
+        if let Some((previous, previous_frames)) = self.previous {
+            let step = timestamp.wrapping_sub(previous);
+            if self.packets <= LOGGED_STEPS {
+                log::debug!("RTP timestamp +{step}, previous packet decoded to {previous_frames} frames");
+            }
+            if self.packets >= 2 && previous_frames > 0 && step > previous_frames && step < self.rate {
+                self.skipped_frames += u64::from(step - previous_frames);
+            }
+        }
+        self.previous = Some((timestamp, frames));
+        self.packets = self.packets.saturating_add(1);
+    }
+
+    fn skipped_ms(&self) -> u64 {
+        self.skipped_frames * 1000 / u64::from(self.rate.max(1))
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::lost_before;
+    use super::{SkipCounter, lost_before};
+
+    /// Feed packets with these timestamp steps and decoded frames, starting
+    /// at `start`.
+    fn skipped_ms(rate: u32, start: u32, packets: &[(u32, u32)]) -> u64 {
+        let mut skips = SkipCounter::new(rate);
+        let mut timestamp = start;
+        for &(step, frames) in packets {
+            timestamp = timestamp.wrapping_add(step);
+            skips.packet(timestamp, frames);
+        }
+        skips.skipped_ms()
+    }
+
+    #[test]
+    fn sample_clock_counts_skips() {
+        // SBC at 48 kHz: 128 frames per packet, the timestamp steps by 128.
+        assert_eq!(skipped_ms(48_000, 0, &[(0, 128); 100]), 0);
+        let mut packets = vec![(128, 128); 10];
+        // 480 frames (10 ms) missing before one packet.
+        packets.push((128 + 480, 128));
+        packets.extend([(128, 128); 10]);
+        assert_eq!(skipped_ms(48_000, 0, &packets), 10);
+    }
+
+    /// Android's Opus encoder steps the timestamp by 1 per packet, while
+    /// each packet decodes to 960 frames.
+    #[test]
+    fn packet_clock_counts_no_skips() {
+        assert_eq!(skipped_ms(48_000, 7, &[(1, 960); 500]), 0);
+    }
+
+    #[test]
+    fn first_packet_fragments_and_jumps_are_not_skips() {
+        // The first packet decodes short (codec latency).
+        assert_eq!(skipped_ms(48_000, 0, &[(0, 312), (960, 960), (960, 960)]), 0);
+        // A fragment decodes to nothing, the next packet carries its audio.
+        assert_eq!(
+            skipped_ms(48_000, 0, &[(0, 960), (960, 960), (960, 0), (960, 1920), (1920, 960)]),
+            0
+        );
+        // A jump of a second or more.
+        assert_eq!(skipped_ms(48_000, 0, &[(0, 960), (960, 960), (960 + 48_000, 960), (960, 960)]), 0);
+    }
+
+    #[test]
+    fn skips_across_the_timestamp_wrap() {
+        let packets = [(0, 128), (128, 128), (128, 128), (128 + 480, 128), (128, 128)];
+        assert_eq!(skipped_ms(48_000, u32::MAX - 300, &packets), 10);
+    }
 
     #[test]
     fn counts_gaps_but_not_late_packets() {

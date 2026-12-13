@@ -7,6 +7,10 @@
 //! registers the codec endpoints, picks the configuration, reads the audio
 //! socket and decodes.
 //!
+//! SBC, AAC and Opus are decoded in Rust. **aptX and aptX HD are not.** They
+//! use the C library libfreeaptx (or libopenaptx), loaded at runtime with the
+//! `aptx` feature.
+//!
 //! Host integration:
 //!
 //! ```text
@@ -18,7 +22,7 @@
 //!   a jitter buffer in front of the host's audio output.
 //! - [`BluetoothEvent`]: connection, codec, stream and stats changes, for the host
 //!   to map onto its own events.
-//! - [`codec`]: one [`codec::A2dpCodec`] per codec (SBC, AAC, Opus).
+//! - [`codec`]: one [`codec::A2dpCodec`] per codec (SBC, AAC, Opus, aptX, aptX HD).
 //!   Adding a codec means adding an implementation and a [`CodecKind`] variant.
 //!
 //! Module map: `service` (start/stop, adapter, registration) → `endpoint`

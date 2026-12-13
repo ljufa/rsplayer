@@ -20,7 +20,9 @@ pub struct StreamStats {
     pub decode_errors: u64,
     /// Audio the sender skipped: RTP timestamps advanced further than the
     /// audio received. The phone drops audio when the link cannot keep up,
-    /// and no packet number is missing then. RTP codecs only.
+    /// and no packet number is missing then. RTP codecs only. Always 0 for
+    /// senders whose timestamps count packets instead of samples, such as
+    /// Android's Opus encoder.
     pub sender_skipped_ms: u64,
     /// Longest pause between two received packets since the last report.
     pub max_packet_gap_ms: u64,
