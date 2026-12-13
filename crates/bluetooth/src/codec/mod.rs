@@ -4,6 +4,8 @@
 //! Section numbers refer to the [A2DP specification
 //! v1.4.1](https://www.bluetooth.com/specifications/specs/advanced-audio-distribution-profile/).
 
+mod aac;
+mod latm;
 mod sbc;
 mod sbc_config;
 
@@ -14,22 +16,25 @@ use crate::sink::StreamFormat;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CodecKind {
     Sbc,
+    Aac,
 }
 
 impl CodecKind {
-    pub const ALL: [CodecKind; 1] = [CodecKind::Sbc];
+    pub const ALL: [CodecKind; 2] = [CodecKind::Aac, CodecKind::Sbc];
 
     /// A2DP codec id (A2DP spec 4.2.5, values from Bluetooth Assigned
     /// Numbers).
     pub const fn a2dp_id(self) -> u8 {
         match self {
             CodecKind::Sbc => 0x00,
+            CodecKind::Aac => 0x02,
         }
     }
 
     pub const fn name(self) -> &'static str {
         match self {
             CodecKind::Sbc => "SBC",
+            CodecKind::Aac => "AAC",
         }
     }
 
@@ -37,6 +42,7 @@ impl CodecKind {
     pub const fn slug(self) -> &'static str {
         match self {
             CodecKind::Sbc => "sbc",
+            CodecKind::Aac => "aac",
         }
     }
 
@@ -51,6 +57,7 @@ impl CodecKind {
     pub fn codec(self) -> Arc<dyn A2dpCodec> {
         match self {
             CodecKind::Sbc => Arc::new(sbc::Sbc),
+            CodecKind::Aac => Arc::new(aac::Aac),
         }
     }
 }

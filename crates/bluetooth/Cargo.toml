@@ -1,6 +1,6 @@
 [package]
 name = "bluetooth"
-description = "Bluetooth A2DP sink: BlueZ D-Bus, SBC decoding, PCM out through a sink trait"
+description = "Bluetooth A2DP sink: BlueZ D-Bus, SBC/AAC decoding, PCM out through a sink trait"
 version.workspace = true
 edition = "2024"
 
@@ -17,3 +17,4 @@ zbus = { version = "5", default-features = false, features = ["tokio"] }
 rustix = { version = "1", features = ["net", "fs", "std"] }
 nanoaudio-sbc = "0.1"
 nanoaudio-core = "0.1"
+symphonia.workspace = true

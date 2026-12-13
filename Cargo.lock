@@ -780,6 +780,7 @@ dependencies = [
  "nanoaudio-core",
  "nanoaudio-sbc",
  "rustix",
+ "symphonia",
  "tokio",
  "zbus",
 ]
