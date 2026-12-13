@@ -1,0 +1,43 @@
+//! Bluetooth A2DP sink: phone → `BlueZ` → decode → PCM.
+//!
+//! The sink role of the [Advanced Audio Distribution Profile
+//! (A2DP)](https://www.bluetooth.com/specifications/specs/advanced-audio-distribution-profile/).
+//! Section numbers in the code ("A2DP spec 4.3.4") refer to A2DP v1.4.1.
+//! `BlueZ` handles the Bluetooth signalling (AVDTP, AVRCP). This crate
+//! registers the codec endpoints, picks the configuration, reads the audio
+//! socket and decodes.
+//!
+//! Host integration:
+//!
+//! ```text
+//!   host ──BluetoothConfig, Arc<dyn PcmSinkFactory>──► BluetoothService::start
+//!   host ◄──────────── broadcast::Receiver<BluetoothEvent> ───────────────┘
+//! ```
+//!
+//! - [`PcmSinkFactory`] / [`PcmSink`]: where decoded audio goes, typically
+//!   a jitter buffer in front of the host's audio output.
+//! - [`BluetoothEvent`]: connection, codec, stream and stats changes, for the host
+//!   to map onto its own events.
+//! - [`codec`]: one [`codec::A2dpCodec`] per codec (SBC).
+//!   Adding a codec means adding an implementation and a [`CodecKind`] variant.
+//!
+//! Module map: `service` (start/stop, adapter, registration) → `endpoint`
+//! (`BlueZ` `MediaEndpoint1` per codec, transport watcher) → `session` (one
+//! stream on its own thread) → `rtp` + `codec::*` → sink.
+//!
+//! Linux only. On other targets the crate is empty.
+#![cfg(target_os = "linux")]
+
+mod bluez;
+pub mod codec;
+mod endpoint;
+mod event;
+mod rtp;
+mod service;
+mod session;
+mod sink;
+
+pub use codec::CodecKind;
+pub use event::{BluetoothEvent, CodecInfo, StreamStats};
+pub use service::{BluetoothConfig, BluetoothService, ThreadStartHook};
+pub use sink::{CHANNELS, PcmSink, PcmSinkFactory, SinkStatus, StreamFormat};

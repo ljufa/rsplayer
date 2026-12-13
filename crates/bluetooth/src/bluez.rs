@@ -1,0 +1,55 @@
+//! `BlueZ` D-Bus proxies (the parts of the `BlueZ` API this crate calls).
+//!
+//! Reference: `BlueZ` `doc/org.bluez.*.rst` (Adapter1, Media1, `MediaEndpoint1`,
+//! `MediaTransport1`, Device1).
+
+use std::collections::HashMap;
+
+use zbus::zvariant::{ObjectPath, OwnedFd, OwnedObjectPath, Value};
+
+/// A2DP sink service class UUID: we *receive* audio.
+pub const A2DP_SINK_UUID: &str = "0000110b-0000-1000-8000-00805f9b34fb";
+
+#[zbus::proxy(interface = "org.bluez.Adapter1", default_service = "org.bluez")]
+pub trait Adapter {
+    #[zbus(property)]
+    fn address(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn set_powered(&self, value: bool) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn powered(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn set_alias(&self, value: &str) -> zbus::Result<()>;
+    #[zbus(property)]
+    fn alias(&self) -> zbus::Result<String>;
+}
+
+/// `org.bluez.Media1` lives on the adapter object (e.g. `/org/bluez/hci0`).
+#[zbus::proxy(interface = "org.bluez.Media1", default_service = "org.bluez")]
+pub trait Media {
+    fn register_endpoint(&self, endpoint: &ObjectPath<'_>, properties: HashMap<&str, Value<'_>>) -> zbus::Result<()>;
+    fn unregister_endpoint(&self, endpoint: &ObjectPath<'_>) -> zbus::Result<()>;
+}
+
+#[zbus::proxy(interface = "org.bluez.Device1", default_service = "org.bluez")]
+pub trait Device {
+    #[zbus(property)]
+    fn alias(&self) -> zbus::Result<String>;
+}
+
+#[zbus::proxy(interface = "org.bluez.MediaTransport1", default_service = "org.bluez")]
+pub trait MediaTransport {
+    /// Only succeeds while `State` is "pending" (the phone started streaming).
+    /// Returns the L2CAP SEQPACKET socket plus read/write MTU.
+    fn try_acquire(&self) -> zbus::Result<(OwnedFd, u16, u16)>;
+    fn release(&self) -> zbus::Result<()>;
+
+    /// "idle" | "pending" | "active"
+    #[zbus(property)]
+    fn state(&self) -> zbus::Result<String>;
+    /// Codec-specific configuration blob (4 bytes for SBC).
+    #[zbus(property)]
+    fn configuration(&self) -> zbus::Result<Vec<u8>>;
+    #[zbus(property)]
+    fn device(&self) -> zbus::Result<OwnedObjectPath>;
+}

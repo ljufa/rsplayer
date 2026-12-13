@@ -1,0 +1,15 @@
+#!/bin/sh
+# Regenerate the decoder fixtures (SBC) with ffmpeg.
+set -e
+cd "$(dirname "$0")"
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=1" \
+  -f lavfi -i "sine=frequency=1000:sample_rate=44100:duration=1" \
+  -filter_complex "[0][1]amerge=inputs=2" -ac 2 -c:a sbc -b:a 328k -f sbc sine.sbc
+ffmpeg -hide_banner -loglevel error -y -f sbc -i sine.sbc -f s16le -ac 2 sine_ffmpeg.s16
+# joint stereo (ffmpeg picks it at lower bitrates)
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i "sine=frequency=440:sample_rate=44100:duration=1" \
+  -f lavfi -i "sine=frequency=1000:sample_rate=44100:duration=1" \
+  -filter_complex "[0][1]amerge=inputs=2" -ac 2 -c:a sbc -b:a 128k -f sbc sine_joint.sbc
+ffmpeg -hide_banner -loglevel error -y -f sbc -i sine_joint.sbc -f s16le -ac 2 sine_joint_ffmpeg.s16
