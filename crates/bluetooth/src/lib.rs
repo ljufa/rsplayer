@@ -42,6 +42,7 @@
 
 mod agent;
 mod bluez;
+mod bluez_version;
 pub mod codec;
 mod endpoint;
 mod event;

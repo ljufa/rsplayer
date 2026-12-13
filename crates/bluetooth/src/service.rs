@@ -42,6 +42,17 @@ pub struct BluetoothConfig {
     pub codecs: Vec<CodecKind>,
     /// Follow the phone's track metadata and play status (AVRCP).
     pub metadata: bool,
+    /// How late the host plays the audio it gets (buffer plus output
+    /// latency). Reported to the phone, which can use it to keep video in
+    /// sync.
+    /// `None`: no delay reporting.
+    ///
+    /// Used only with `BlueZ` 5.79 or newer, detected at start. Older `BlueZ`
+    /// cannot pass the value on: it refuses it and, if the endpoints offer
+    /// delay reporting anyway, tells the phone 0 ms (with 5.72 a Pixel 10
+    /// Pro's start burst then filled the buffer to 1.8 s). So there it stays
+    /// off.
+    pub output_delay: Option<Duration>,
     /// Run at the start of every stream thread (one per stream: socket
     /// read, decode, push to the sink). `None`: the thread keeps the
     /// process's scheduling.
@@ -56,6 +67,7 @@ impl std::fmt::Debug for BluetoothConfig {
             .field("pairing", &self.pairing)
             .field("codecs", &self.codecs)
             .field("metadata", &self.metadata)
+            .field("output_delay", &self.output_delay)
             .field("on_stream_thread_start", &self.on_stream_thread_start.is_some())
             .finish()
     }
@@ -69,6 +81,7 @@ impl Default for BluetoothConfig {
             pairing: None,
             codecs: CodecKind::defaults(),
             metadata: true,
+            output_delay: None,
             on_stream_thread_start: None,
         }
     }
@@ -96,6 +109,25 @@ pub struct BluetoothService {
     adapter_before: Option<AdapterBefore>,
     shared: Arc<Shared>,
     player_watch: Option<tokio::task::JoinHandle<()>>,
+}
+
+/// `delay` if the running `BlueZ` can report it to the phone, else `None`.
+async fn delay_reporting(conn: &Connection, delay: Duration) -> Option<Duration> {
+    use crate::bluez_version::{Version, detect};
+    match detect(conn).await {
+        Ok(version) if version >= Version::DELAY_REPORTING => {
+            log::info!("BlueZ {version}: reporting a {} ms delay to phones", delay.as_millis());
+            Some(delay)
+        }
+        Ok(version) => {
+            log::info!("BlueZ {version}: no delay reporting (needs {})", Version::DELAY_REPORTING);
+            None
+        }
+        Err(e) => {
+            log::warn!("BlueZ version unknown ({e}): no delay reporting");
+            None
+        }
+    }
 }
 
 /// Register the pairing agent and make the adapter discoverable and pairable
@@ -170,7 +202,16 @@ impl BluetoothService {
         let name = adapter.alias().await.unwrap_or_default();
         log::info!("adapter {} ({address}) as {name:?}", config.adapter);
 
-        let shared = Arc::new(Shared::new(sink_factory, events.clone(), config.on_stream_thread_start.clone()));
+        let output_delay = match config.output_delay {
+            Some(delay) => delay_reporting(&conn, delay).await,
+            None => None,
+        };
+        let shared = Arc::new(Shared::new(
+            sink_factory,
+            events.clone(),
+            output_delay,
+            config.on_stream_thread_start.clone(),
+        ));
         let media = MediaProxy::builder(&conn).path(adapter_path.as_str())?.build().await?;
         let mut endpoints = Vec::new();
         for kind in &config.codecs {
@@ -189,6 +230,9 @@ impl BluetoothService {
             props.insert("UUID", Value::from(A2DP_SINK_UUID));
             props.insert("Codec", Value::from(kind.a2dp_id()));
             props.insert("Capabilities", Value::from(codec.capabilities()));
+            if output_delay.is_some() {
+                props.insert("DelayReporting", Value::from(true));
+            }
             if let Err(e) = media.register_endpoint(&path.as_ref(), props).await {
                 bail!(
                     "RegisterEndpoint ({}) failed: {e}\n\

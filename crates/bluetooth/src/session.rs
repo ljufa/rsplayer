@@ -19,6 +19,13 @@ use crate::rtp;
 use crate::sink::{PcmSink, PcmSinkFactory};
 
 const STATS_INTERVAL: Duration = Duration::from_secs(10);
+/// How often the sink's latency is checked, and how much it must change
+/// before the phone is told again (each report makes it re-adjust A/V sync).
+const LATENCY_INTERVAL: Duration = Duration::from_secs(1);
+const LATENCY_STEP: Duration = Duration::from_millis(10);
+/// Weight of a new latency measurement in the smoothed value, once per
+/// [`LATENCY_INTERVAL`]. 0.25 is a time constant of about 3.5 s.
+const LATENCY_SMOOTHING: f64 = 0.25;
 
 pub struct Session {
     pub fd: OwnedFd,
@@ -28,6 +35,9 @@ pub struct Session {
     pub device: String,
     pub stop: Arc<AtomicBool>,
     pub events: broadcast::Sender<BluetoothEvent>,
+    /// Where to send the sink's latency for delay reports. `None` when
+    /// delay reporting is off.
+    pub latency: Option<tokio::sync::watch::Sender<Duration>>,
 }
 
 /// Run one session. `sink` is the one kept from the previous session and is
@@ -100,6 +110,8 @@ fn stream(session: Session, sink: &mut dyn PcmSink) -> Result<()> {
     let mut last_arrival: Option<Instant> = None;
     let mut stats = StreamStats::default();
     let mut last_report = Instant::now();
+    let mut last_latency_check = Instant::now();
+    let mut delay = DelaySmoother::default();
     let report = |stats: &StreamStats, sink: &dyn PcmSink| {
         let stats = StreamStats {
             sink: sink.status(),
@@ -164,6 +176,20 @@ fn stream(session: Session, sink: &mut dyn PcmSink) -> Result<()> {
         }
         if !pcm.is_empty() {
             sink.push(&pcm);
+        }
+        if let Some(tx) = &session.latency
+            && last_latency_check.elapsed() >= LATENCY_INTERVAL
+        {
+            last_latency_check = Instant::now();
+            if let Some(latency) = sink.latency().map(|measured| delay.update(measured)) {
+                tx.send_if_modified(|reported| {
+                    let changed = latency.abs_diff(*reported) >= LATENCY_STEP;
+                    if changed {
+                        *reported = latency;
+                    }
+                    changed
+                });
+            }
         }
         if last_report.elapsed() >= STATS_INTERVAL {
             report(&stats, sink);
@@ -239,9 +265,73 @@ impl SkipCounter {
     }
 }
 
+/// The sink's latency, smoothed before it is reported to the phone.
+///
+/// Each report makes the phone re-adjust the A/V sync of videos. The
+/// measurement swings by tens of milliseconds from one second to the next
+/// (bursty packets, the device's period), more in the first seconds of a
+/// stream. A moving average keeps such swings away from the phone and
+/// still follows real changes, such as a sink that changes its target. The
+/// first measurement replaces the estimate reported before the stream,
+/// unsmoothed.
+#[derive(Default)]
+struct DelaySmoother {
+    smoothed_ms: Option<f64>,
+}
+
+impl DelaySmoother {
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn update(&mut self, measured: Duration) -> Duration {
+        let measured_ms = measured.as_secs_f64() * 1000.0;
+        let smoothed = self
+            .smoothed_ms
+            .map_or(measured_ms, |previous| LATENCY_SMOOTHING.mul_add(measured_ms - previous, previous));
+        self.smoothed_ms = Some(smoothed);
+        Duration::from_millis(smoothed.round() as u64)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{SkipCounter, lost_before};
+    use std::time::Duration;
+
+    use super::{DelaySmoother, SkipCounter, lost_before};
+
+    fn smoothed(measured: &[u64]) -> Vec<u64> {
+        let mut delay = DelaySmoother::default();
+        measured
+            .iter()
+            .map(|&ms| u64::try_from(delay.update(Duration::from_millis(ms)).as_millis()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn delay_starts_with_the_first_measurement() {
+        assert_eq!(smoothed(&[430])[0], 430);
+    }
+
+    /// Measurements that swing around 450 ms: the reported delay moves by
+    /// a quarter of each swing at most.
+    #[test]
+    fn delay_swings_are_damped() {
+        let measured = [429, 463, 445, 470, 440, 455, 450, 462, 441, 451];
+        let reported = smoothed(&measured);
+        for pair in reported.windows(2) {
+            assert!(pair[0].abs_diff(pair[1]) <= 10, "{reported:?}");
+        }
+        assert!(reported.iter().all(|ms| (429..=463).contains(ms)), "{reported:?}");
+    }
+
+    /// The sink lowers its target by 150 ms: the reported delay follows
+    /// within seconds.
+    #[test]
+    fn delay_follows_a_real_change() {
+        let mut measured = vec![450; 5];
+        measured.extend([300; 15]);
+        let reported = smoothed(&measured);
+        assert!(reported[5] > 400, "{reported:?}");
+        assert!(reported[19].abs_diff(300) < 10, "{reported:?}");
+    }
 
     /// Feed packets with these timestamp steps and decoded frames, starting
     /// at `start`.

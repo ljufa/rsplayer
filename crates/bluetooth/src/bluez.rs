@@ -85,6 +85,12 @@ pub trait MediaTransport {
     fn volume(&self) -> zbus::Result<u16>;
     #[zbus(property)]
     fn set_volume(&self, value: u16) -> zbus::Result<()>;
+    /// Receiver delay in 1/10 ms, reported to the phone (A/V sync). Needs
+    /// `DelayReporting` on the endpoint.
+    #[zbus(property)]
+    fn delay(&self) -> zbus::Result<u16>;
+    #[zbus(property)]
+    fn set_delay(&self, value: u16) -> zbus::Result<()>;
 }
 
 /// The phone's media player (AVRCP), `/org/bluez/hciN/dev_…/playerN`.

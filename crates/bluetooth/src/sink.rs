@@ -1,5 +1,7 @@
 //! Where decoded audio goes. Implemented by the host.
 
+use std::time::Duration;
+
 /// Decoded audio is always interleaved stereo f32 in -1.0..=1.0. Mono streams
 /// are duplicated. Float keeps aptX HD's 24 bits.
 pub const CHANNELS: u16 = 2;
@@ -35,6 +37,13 @@ pub trait PcmSink: Send {
     /// Drop everything buffered (pause, resume, codec change).
     fn reset(&mut self);
     fn status(&self) -> SinkStatus;
+    /// How late audio pushed now will be heard: buffered audio plus the
+    /// output device's own delay (plus any known delay after it, e.g. an AV
+    /// receiver). Reported to the phone, which can delay video by as much.
+    /// `None` if unknown, and then the configured estimate stays.
+    fn latency(&self) -> Option<Duration> {
+        None
+    }
 }
 
 /// Opens sinks. A sink is kept across pause/play while the format stays the

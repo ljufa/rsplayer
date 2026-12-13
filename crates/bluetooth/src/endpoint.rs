@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use tokio::sync::{broadcast, oneshot};
@@ -34,6 +35,8 @@ use crate::sink::{PcmSink, PcmSinkFactory};
 pub struct Shared {
     pub sink_factory: Arc<dyn PcmSinkFactory>,
     pub events: broadcast::Sender<BluetoothEvent>,
+    /// Reported to the phone after each acquire (see `BluetoothConfig::output_delay`).
+    pub output_delay: Option<Duration>,
     /// Run at the start of every stream thread.
     pub on_stream_thread_start: Option<ThreadStartHook>,
     /// Transport path → its watcher task.
@@ -51,11 +54,13 @@ impl Shared {
     pub fn new(
         sink_factory: Arc<dyn PcmSinkFactory>,
         events: broadcast::Sender<BluetoothEvent>,
+        output_delay: Option<Duration>,
         on_stream_thread_start: Option<ThreadStartHook>,
     ) -> Self {
         Self {
             sink_factory,
             events,
+            output_delay,
             on_stream_thread_start,
             watchers: Mutex::new(HashMap::new()),
             closing: Mutex::new(Vec::new()),
@@ -233,6 +238,17 @@ async fn watch_transport_inner(
         }
         Err(e) => log::debug!("no absolute volume: {e}"),
     }
+    // Before streaming, so the phone has a value from the start (BlueZ
+    // itself reports 0 ms when the stream is configured): the host's
+    // estimate. While streaming, the sink's measured latency replaces it.
+    let (latency_tx, mut latency_rx) = tokio::sync::watch::channel(shared.output_delay.unwrap_or_default());
+    // Cleared once the phone turns out not to use delay reporting on this
+    // connection. The phone decides per connection, and without it `Delay`
+    // does not exist.
+    let mut delay_reporting = shared.output_delay.is_some();
+    if let Some(delay) = shared.output_delay {
+        report_delay(&transport, delay, false).await;
+    }
 
     let mut changes = transport.receive_state_changed().await;
     // From here on, errors end the loop instead of returning, so the session
@@ -255,6 +271,10 @@ async fn watch_transport_inner(
         match state.as_str() {
             "pending" if active.is_none() => match transport.try_acquire().await {
                 Ok((fd, read_mtu, _write_mtu)) => {
+                    if delay_reporting {
+                        let latency = *latency_rx.borrow_and_update();
+                        delay_reporting = report_delay(&transport, latency, true).await;
+                    }
                     let stop = Arc::new(AtomicBool::new(false));
                     let session = Session {
                         fd: fd.into(),
@@ -264,6 +284,7 @@ async fn watch_transport_inner(
                         device: device.clone(),
                         stop: stop.clone(),
                         events: shared.events.clone(),
+                        latency: delay_reporting.then(|| latency_tx.clone()),
                     };
                     match spawn_stream(session, sink.take(), shared) {
                         Ok((_thread, done)) => {
@@ -310,6 +331,10 @@ async fn watch_transport_inner(
                 }
                 // The streaming state did not change: the state match above
                 // is a no-op for an unchanged state.
+            }
+            Ok(()) = latency_rx.changed(), if delay_reporting => {
+                let latency = *latency_rx.borrow_and_update();
+                delay_reporting = report_delay(&transport, latency, true).await;
             }
             // A session can also end on its own: the socket closed or
             // failed, or the decoder could not start. Released, so the
@@ -365,6 +390,96 @@ fn spawn_stream(
     Ok((thread, done))
 }
 
+/// Whether `new` (1/10 ms) differs enough from the `reported` one. Without a
+/// reported value (none yet, or `BlueZ` has no `Delay` property before the
+/// stream) it is always reported.
+fn worth_reporting(reported: Option<u16>, new: u16) -> bool {
+    let deadband = u16::try_from(DELAY_DEADBAND.as_micros() / 100).unwrap_or(u16::MAX);
+    reported.is_none_or(|reported| reported.abs_diff(new) >= deadband)
+}
+
 fn avrcp_volume(volume: u16) -> u8 {
     u8::try_from(volume).map_or(crate::volume::MAX_VOLUME, |v| v.min(crate::volume::MAX_VOLUME))
+}
+
+/// Smaller changes of the delay are not reported. Each report makes the
+/// phone adjust the sync of videos, and below about 40 ms nobody notices
+/// that the picture is off. Without it the phone would get a report every
+/// second or two while the buffer settles after a start.
+const DELAY_DEADBAND: Duration = Duration::from_millis(20);
+
+/// Tell the phone how late the receiver plays (AVDTP delay report), so it can
+/// keep video in sync, unless the value differs from the last report by less
+/// than [`DELAY_DEADBAND`]. Unit: 1/10 ms. `streaming`: whether the transport is
+/// acquired (a refusal before that is expected with some phones).
+///
+/// Returns whether to keep reporting on this connection: `false` once the
+/// phone has not turned delay reporting on (`BlueZ` before 5.85 then has no
+/// `Delay` property while streaming).
+async fn report_delay(transport: &MediaTransportProxy<'_>, delay: Duration, streaming: bool) -> bool {
+    let tenths = u16::try_from(delay.as_micros() / 100).unwrap_or(u16::MAX);
+    if !worth_reporting(transport.delay().await.ok(), tenths) {
+        return true;
+    }
+    match transport.set_delay(tenths).await {
+        // The one at connect is logged, the updates while streaming only for
+        // debugging.
+        Ok(()) if streaming => {
+            log::debug!("reported a delay of {} ms to the phone", delay.as_millis());
+            true
+        }
+        Ok(()) => {
+            log::info!("reported a delay of {} ms to the phone", delay.as_millis());
+            true
+        }
+        Err(e) if streaming && is_unknown_property(&e) => {
+            log::info!("the phone did not turn delay reporting on for this connection");
+            false
+        }
+        Err(e) if streaming => {
+            log::warn!("delay report not accepted: {e}");
+            true
+        }
+        Err(e) => {
+            log::debug!("delay report before streaming not accepted: {e}");
+            true
+        }
+    }
+}
+
+/// The D-Bus error for a property the object does not have. zbus maps it to
+/// [`zbus::fdo::Error::UnknownProperty`], and passes it on unmapped if it
+/// cannot.
+fn is_unknown_property(error: &zbus::Error) -> bool {
+    match error {
+        zbus::Error::FDO(e) => matches!(**e, fdo::Error::UnknownProperty(_)),
+        zbus::Error::MethodError(name, ..) => name.as_str() == "org.freedesktop.DBus.Error.UnknownProperty",
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zbus::fdo;
+
+    use super::is_unknown_property;
+
+    #[test]
+    fn small_delay_changes_are_not_reported() {
+        use super::worth_reporting;
+        // 1/10 ms units: 300 ms reported before.
+        assert!(worth_reporting(None, 3000));
+        assert!(!worth_reporting(Some(3000), 3000));
+        assert!(!worth_reporting(Some(3000), 2810), "19 ms less");
+        assert!(!worth_reporting(Some(3000), 3190), "19 ms more");
+        assert!(worth_reporting(Some(3000), 2800), "20 ms less");
+        assert!(worth_reporting(Some(3000), 3200), "20 ms more");
+    }
+
+    #[test]
+    fn recognizes_an_unknown_property() {
+        assert!(is_unknown_property(&fdo::Error::UnknownProperty("Delay".into()).into()));
+        assert!(!is_unknown_property(&fdo::Error::PropertyReadOnly("Delay".into()).into()));
+        assert!(!is_unknown_property(&zbus::Error::InvalidReply));
+    }
 }
