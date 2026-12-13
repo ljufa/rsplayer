@@ -82,6 +82,14 @@ pub enum BluetoothEvent {
         position: Duration,
         duration: Option<Duration>,
     },
+    /// The phone's absolute volume (0–[`crate::MAX_VOLUME`]): on connect, when
+    /// its volume buttons are pressed, and after [`crate::BluetoothService::set_volume`].
+    /// The phone then sends full-level audio, and the host applies the volume
+    /// (see [`crate::volume::to_range`]).
+    VolumeChanged {
+        device: String,
+        volume: u8,
+    },
     /// Periodic (every 10 s) and at the end of each streaming session.
     Stats {
         device: String,

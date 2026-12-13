@@ -79,6 +79,12 @@ pub trait MediaTransport {
     fn configuration(&self) -> zbus::Result<Vec<u8>>;
     #[zbus(property)]
     fn device(&self) -> zbus::Result<OwnedObjectPath>;
+    /// AVRCP absolute volume, 0–127. Only present when the phone uses it.
+    /// Setting it moves the phone's volume slider.
+    #[zbus(property)]
+    fn volume(&self) -> zbus::Result<u16>;
+    #[zbus(property)]
+    fn set_volume(&self, value: u16) -> zbus::Result<()>;
 }
 
 /// The phone's media player (AVRCP), `/org/bluez/hciN/dev_…/playerN`.

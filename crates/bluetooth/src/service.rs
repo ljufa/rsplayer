@@ -11,12 +11,14 @@ use zbus::Connection;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
 
 use crate::agent::AutoAcceptAgent;
+use crate::bluez::MediaTransportProxy;
 use crate::bluez::{A2DP_SINK_UUID, AdapterProxy, AgentManagerProxy, MediaProxy};
 use crate::codec::CodecKind;
 use crate::endpoint::{Endpoint, Shared};
 use crate::event::BluetoothEvent;
 use crate::player::RemoteCommand;
 use crate::sink::PcmSinkFactory;
+use crate::volume::MAX_VOLUME;
 
 const ENDPOINT_BASE: &str = "/rs/bluetooth/a2dp_sink";
 const AGENT_PATH: &str = "/rs/bluetooth/agent";
@@ -230,6 +232,30 @@ impl BluetoothService {
             .with_context(|| format!("sending {command:?} to the phone"))?;
         if players == 0 {
             bail!("no phone player connected (AVRCP)");
+        }
+        Ok(())
+    }
+
+    /// Set the absolute volume (0–[`MAX_VOLUME`]) of the connected phone(s):
+    /// their volume slider follows, and a [`BluetoothEvent::VolumeChanged`]
+    /// comes back. Unchanged values are not sent, so a host can forward its
+    /// own volume events without bouncing values back and forth.
+    pub async fn set_volume(&self, volume: u8) -> Result<()> {
+        let volume = u16::from(volume.min(MAX_VOLUME));
+        let mut set = 0;
+        for path in self.shared.transports() {
+            let transport = MediaTransportProxy::builder(&self.conn).path(path.as_str())?.build().await?;
+            match transport.volume().await {
+                Ok(current) if current == volume => set += 1,
+                Ok(_) => {
+                    transport.set_volume(volume).await.context("setting the phone's volume")?;
+                    set += 1;
+                }
+                Err(_) => log::debug!("{path}: no absolute volume"),
+            }
+        }
+        if set == 0 {
+            bail!("no connected phone uses absolute volume");
         }
         Ok(())
     }

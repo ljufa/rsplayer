@@ -25,8 +25,10 @@
 //! - Track metadata and play status from the phone (AVRCP): [`TrackInfo`],
 //!   [`PlayStatus`] in [`BluetoothEvent::TrackChanged`], `PlaybackStatus` and
 //!   `Progress`.
-//! - Remote control, host → phone: [`BluetoothService::control`] with a
-//!   [`RemoteCommand`].
+//! - Remote control and volume, host → phone: [`BluetoothService::control`]
+//!   with a [`RemoteCommand`], and [`BluetoothService::set_volume`]. The
+//!   phone's own volume changes arrive as [`BluetoothEvent::VolumeChanged`]
+//!   (see [`volume`]).
 //! - [`codec`]: one [`codec::A2dpCodec`] per codec (SBC, AAC, Opus, aptX, aptX HD).
 //!   Adding a codec means adding an implementation and a [`CodecKind`] variant.
 //!
@@ -48,9 +50,11 @@ mod rtp;
 mod service;
 mod session;
 mod sink;
+pub mod volume;
 
 pub use codec::CodecKind;
 pub use event::{BluetoothEvent, CodecInfo, StreamStats};
 pub use player::{PlayStatus, RemoteCommand, TrackInfo};
 pub use service::{BluetoothConfig, BluetoothService, PairingConfig, ThreadStartHook};
 pub use sink::{CHANNELS, PcmSink, PcmSinkFactory, SinkStatus, StreamFormat};
+pub use volume::MAX_VOLUME;

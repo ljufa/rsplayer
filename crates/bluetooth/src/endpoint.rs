@@ -62,6 +62,11 @@ impl Shared {
         }
     }
 
+    /// Our configured transports (one per connected phone).
+    pub fn transports(&self) -> Vec<String> {
+        self.watchers.lock().unwrap().keys().cloned().collect()
+    }
+
     fn stop_watcher(&self, transport: &str) {
         let watcher = self.watchers.lock().unwrap().remove(transport);
         if let Some(watcher) = watcher {
@@ -217,6 +222,18 @@ async fn watch_transport_inner(
         codec: codec_info,
     });
 
+    // Absent when the phone does not use absolute volume.
+    let mut volume_changes = transport.receive_volume_changed().await;
+    match transport.volume().await {
+        Ok(volume) => {
+            let _ = shared.events.send(BluetoothEvent::VolumeChanged {
+                device: device.clone(),
+                volume: avrcp_volume(volume),
+            });
+        }
+        Err(e) => log::debug!("no absolute volume: {e}"),
+    }
+
     let mut changes = transport.receive_state_changed().await;
     // From here on, errors end the loop instead of returning, so the session
     // stops and `TransportClosed` follows the `Connected` sent above.
@@ -225,7 +242,7 @@ async fn watch_transport_inner(
         String::new()
     });
     let mut active: Option<Active> = None;
-    // Other property changes also wake the state stream.
+    // Other property changes (volume) also wake the state stream.
     let mut logged_state = String::new();
     // Kept open across pause and play, dropped when the phone disconnects.
     let mut sink: Option<Box<dyn PcmSink>> = None;
@@ -287,6 +304,13 @@ async fn watch_transport_inner(
                 },
                 None => break,
             },
+            Some(change) = volume_changes.next() => {
+                if let Ok(volume) = change.get().await {
+                    let _ = shared.events.send(BluetoothEvent::VolumeChanged { device: device.clone(), volume: avrcp_volume(volume) });
+                }
+                // The streaming state did not change: the state match above
+                // is a no-op for an unchanged state.
+            }
             // A session can also end on its own: the socket closed or
             // failed, or the decoder could not start. Released, so the
             // phone stops sending into nothing, and it can start again.
@@ -339,4 +363,8 @@ fn spawn_stream(
         let _ = done_tx.send(sink);
     })?;
     Ok((thread, done))
+}
+
+fn avrcp_volume(volume: u16) -> u8 {
+    u8::try_from(volume).map_or(crate::volume::MAX_VOLUME, |v| v.min(crate::volume::MAX_VOLUME))
 }
