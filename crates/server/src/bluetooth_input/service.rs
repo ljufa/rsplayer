@@ -41,6 +41,7 @@ use anyhow::Result;
 use api_models::player::Song;
 use api_models::settings::BluetoothSettings;
 use api_models::state::{BluetoothState, PlayerInfo, PlayerState, SongProgress, StateChangeEvent};
+use bluetooth::presence::{Bluez, BluezState, BluezWatch, Change};
 use bluetooth::{
     BluetoothConfig, BluetoothEvent, BluetoothService, CHANNELS, CodecInfo, CodecKind, PcmSink, PcmSinkFactory, PlayStatus,
     RemoteCommand, SinkStatus, StreamFormat, TrackInfo,
@@ -102,6 +103,8 @@ struct View {
     device: Option<String>,
     codec: Option<CodecInfo>,
     pairing_until: Option<std::time::Instant>,
+    /// Why the service does not run.
+    problem: Option<String>,
     /// The phone's player status. `None` until it reports one.
     status: Option<PlayerState>,
     /// Length of the phone's current track.
@@ -153,6 +156,7 @@ impl State {
                 .filter(|until| *until > now)
                 .map(|until| u32::try_from(until.duration_since(now).as_secs()).unwrap_or(u32::MAX)),
             name: view.name.clone(),
+            problem: view.problem.clone(),
         }
     }
 
@@ -328,104 +332,341 @@ pub fn prepare(settings: BluetoothSettings, server: ServerParts) -> (Handle, Run
 }
 
 impl Runner {
-    /// Runs until `stop` fires, then unregisters from `BlueZ` and restores
-    /// the adapter's pairing settings.
+    /// Runs until `stop` fires. Waits for `BlueZ` and the adapter, starts the
+    /// service, and starts it again after `BlueZ` restarted or the adapter
+    /// came back. A problem (no `BlueZ`, no adapter, a failed start) is
+    /// logged and shown once, and never stops the server or local playback.
+    /// On `stop` the service unregisters from `BlueZ` and restores the
+    /// adapter's settings.
     pub async fn run(self, volume: Option<Arc<VolumeSync>>, mut stop: tokio::sync::oneshot::Receiver<()>) {
         let Self {
             settings,
             state,
-            mut commands_rx,
+            commands_rx,
         } = self;
-        let mut state_changes_rx = state.changes_tx.subscribe();
+        let state_changes_rx = state.changes_tx.subscribe();
         let controller: Arc<dyn InputController> = Arc::new(PhoneController { state: state.clone() });
         let factory = Arc::new(SinkFactory {
             inputs: state.inputs.clone(),
             output_delay: Duration::from_millis(u64::from(settings.output_delay_ms)),
         });
-        let (events_tx, mut events_rx) = broadcast::channel(64);
-        let service = match BluetoothService::start(service_config(&settings), factory, events_tx).await {
-            Ok(service) => service,
+        let bluez = match Bluez::connect().await {
+            Ok(bluez) => bluez,
             Err(e) => {
-                warn!("Bluetooth input could not start: {e:#}");
-                state.send(StateChangeEvent::NotificationError(format!("Bluetooth input: {e}")));
+                report_problem(&state, &format!("{e:#}"));
                 return;
             }
         };
-        // When to check whether a phone that ignored the pause should take
-        // over again, after local playback stopped.
-        let mut take_over_check: Option<tokio::time::Instant> = None;
-        // When to show local playback again after the phone's transport
-        // closed, unless the phone connects again first (codec switch).
-        let mut release_check: Option<tokio::time::Instant> = None;
-        // When the pairing window ends, to update the UI.
-        let mut pairing_end: Option<tokio::time::Instant> = None;
-        open_first_pairing(&service, &settings).await;
+        let mut ctx = Context {
+            settings,
+            state,
+            controller,
+            volume,
+            commands_rx,
+            state_changes_rx,
+            bluez,
+            problem: None,
+        };
+        // Since when BlueZ runs without the adapter.
+        let mut no_adapter_since: Option<tokio::time::Instant> = None;
         loop {
-            tokio::select! {
-                _ = &mut stop => break,
-                event = events_rx.recv() => match event {
-                    Ok(event) => {
-                        match event {
-                            BluetoothEvent::TransportClosed { .. } => release_check = Some(tokio::time::Instant::now() + RELEASE_DELAY),
-                            BluetoothEvent::Connected { .. } => release_check = None,
-                            BluetoothEvent::PairingWindow { seconds } => {
-                                pairing_end = (seconds > 0).then(|| tokio::time::Instant::now() + Duration::from_secs(u64::from(seconds)));
-                            }
-                            _ => {}
-                        }
-                        // A phone paired or connected: the pairing window has
-                        // served its purpose. A phone that paired before and
-                        // pairs again only shows up as connecting, because
-                        // BlueZ still trusts it.
-                        let phone_arrived = matches!(event, BluetoothEvent::DeviceTrusted { .. } | BluetoothEvent::Connected { .. });
-                        let was_in_charge = state.in_charge();
-                        on_event(event, &state, &controller, volume.as_deref());
-                        if phone_arrived {
-                            on_command(Command::ClosePairing, &service, &state).await;
-                        }
-                        if let Some(volume) = &volume {
-                            // The phone takes over at RSPlayer's volume.
-                            volume.activated(&state.inputs, INPUT_ID, was_in_charge);
-                        }
-                    }
-                    Err(broadcast::error::RecvError::Lagged(n)) => warn!("Bluetooth: {n} events dropped"),
-                    Err(broadcast::error::RecvError::Closed) => break,
-                },
-                change = state_changes_rx.recv() => match change {
-                    // Local playback may have stopped, or the room left its
-                    // group: a phone that still plays may take over. Check a
-                    // little later: between two songs local playback stops
-                    // for a moment too.
-                    Ok(StateChangeEvent::MultiroomGroupEvent(_) | StateChangeEvent::PlaybackStateEvent(_))
-                        if state.suspended.load(Ordering::SeqCst) =>
-                    {
-                        take_over_check = Some(tokio::time::Instant::now() + TAKE_OVER_DELAY);
-                    }
-                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => break,
-                },
-                () = tokio::time::sleep_until(release_check.unwrap_or_else(tokio::time::Instant::now)), if release_check.is_some() => {
-                    release_check = None;
-                    release(&state);
+            let watch = match ctx.bluez.watch().await {
+                Ok(watch) => watch,
+                Err(e) => {
+                    ctx.report(format!("{e:#}"));
+                    return;
                 }
-                () = tokio::time::sleep_until(pairing_end.unwrap_or_else(tokio::time::Instant::now)), if pairing_end.is_some() => {
-                    pairing_end = None;
-                    state.send_state(&state.view.lock().expect("lock poisoned"));
+            };
+            let bluez_state = ctx.bluez.state(&ctx.settings.adapter).await;
+            no_adapter_since = (bluez_state == BluezState::NoAdapter)
+                .then(|| no_adapter_since.unwrap_or_else(tokio::time::Instant::now));
+            let started = match bluez_state {
+                BluezState::Ready => {
+                    let (events_tx, events_rx) = broadcast::channel(64);
+                    BluetoothService::start(service_config(&ctx.settings), factory.clone(), events_tx)
+                        .await
+                        .map(|service| (service, events_rx))
+                        .map_err(|e| format!("{e:#}"))
                 }
-                () = tokio::time::sleep_until(take_over_check.unwrap_or_else(tokio::time::Instant::now)), if take_over_check.is_some() => {
-                    take_over_check = None;
-                    let was_in_charge = state.in_charge();
-                    take_over_if_still_playing(&state, &controller);
-                    if let Some(volume) = &volume {
-                        volume.activated(&state.inputs, INPUT_ID, was_in_charge);
+                not_ready => Err(not_ready_message(not_ready, &ctx.settings.adapter)),
+            };
+            let outcome = match started {
+                Ok((service, events_rx)) => {
+                    ctx.problem = None;
+                    // The `Ready` event sends the state without it.
+                    ctx.state.view.lock().expect("lock poisoned").problem = None;
+                    let outcome = serve(&mut ctx, &service, events_rx, watch, &mut stop).await;
+                    service.shutdown().await;
+                    forget_phone(&ctx.state);
+                    outcome
+                }
+                Err(problem) => {
+                    let now = tokio::time::Instant::now();
+                    let grace = no_adapter_since.and_then(|since| adapter_grace_left(now - since));
+                    if grace.is_none() {
+                        ctx.report(problem);
                     }
+                    // Waiting for the adapter: any new object may be it. With
+                    // the adapter there, the cause is elsewhere, and objects
+                    // come and go with every phone a scan finds.
+                    let on_objects = bluez_state != BluezState::Ready;
+                    let until = now + grace.unwrap_or(RETRY_INTERVAL);
+                    ctx.wait_for_bluez(watch, on_objects, until, &mut stop).await
                 }
-                Some(command) = commands_rx.recv() => on_command(command, &service, &state).await,
+            };
+            if outcome == Outcome::Stop {
+                return;
             }
         }
-        release(&state);
-        service.shutdown().await;
     }
+}
+
+/// The system D-Bus connection closed (the D-Bus daemon restarted). The
+/// runner does not connect again.
+const BUS_CLOSED: &str = "the connection to the system D-Bus closed, restart RSPlayer to use Bluetooth input again";
+
+/// How often a start that failed while `BlueZ` had the adapter is tried
+/// again. Some causes come and go without a signal (an adapter blocked by
+/// rfkill, another A2DP sink).
+const RETRY_INTERVAL: Duration = Duration::from_secs(60);
+
+/// How long `BlueZ` may run without the adapter before that is reported.
+/// A starting `bluetoothd` is on D-Bus about a second before its adapter.
+const ADAPTER_GRACE: Duration = Duration::from_secs(5);
+
+/// What is left of [`ADAPTER_GRACE`] after `BlueZ` ran `missing_for`
+/// without the adapter.
+fn adapter_grace_left(missing_for: Duration) -> Option<Duration> {
+    ADAPTER_GRACE.checked_sub(missing_for).filter(|left| !left.is_zero())
+}
+
+/// How long [`serve`] waits for a signal before it waits again.
+const QUIET_WATCH: Duration = Duration::from_secs(3600);
+
+/// How a running or waiting service ended.
+#[derive(PartialEq, Eq)]
+enum Outcome {
+    /// The server stops, or the system D-Bus is gone.
+    Stop,
+    /// `BlueZ` or the adapter changed: start again.
+    Restart,
+}
+
+/// What the runner keeps across service starts.
+struct Context {
+    settings: BluetoothSettings,
+    state: Arc<State>,
+    controller: Arc<dyn InputController>,
+    volume: Option<Arc<VolumeSync>>,
+    commands_rx: mpsc::Receiver<Command>,
+    state_changes_rx: broadcast::Receiver<StateChangeEvent>,
+    bluez: Bluez,
+    /// Why Bluetooth input does not run, as last reported.
+    problem: Option<String>,
+}
+
+impl Context {
+    /// Log and show `problem`, unless it is the one shown last.
+    fn report(&mut self, problem: String) {
+        if self.problem.as_ref() == Some(&problem) {
+            debug!("Bluetooth input still not running: {problem}");
+            return;
+        }
+        report_problem(&self.state, &problem);
+        self.problem = Some(problem);
+    }
+
+    /// Wait until `BlueZ` restarts, its objects change (if `on_objects`), or
+    /// until `retry`. Commands meanwhile are answered with the problem.
+    async fn wait_for_bluez(
+        &mut self,
+        mut watch: BluezWatch,
+        on_objects: bool,
+        retry: tokio::time::Instant,
+        stop: &mut tokio::sync::oneshot::Receiver<()>,
+    ) -> Outcome {
+        loop {
+            tokio::select! {
+                _ = &mut *stop => return Outcome::Stop,
+                change = watch.changed(retry.saturating_duration_since(tokio::time::Instant::now())) => match change {
+                    Change::Closed => {
+                        self.report(BUS_CLOSED.to_string());
+                        return Outcome::Stop;
+                    }
+                    Change::Objects if !on_objects => {}
+                    Change::Restarted | Change::Objects | Change::Timeout => return Outcome::Restart,
+                    // Switched on again, for example after an rfkill block:
+                    // no need to wait for the retry.
+                    Change::Adapter => if self.bluez.powered(&self.settings.adapter).await == Some(true) {
+                        return Outcome::Restart;
+                    },
+                },
+                Some(command) = self.commands_rx.recv() => {
+                    if matches!(command, Command::OpenPairing(_)) {
+                        let problem = self.problem.as_deref().unwrap_or("not running");
+                        self.state.send(StateChangeEvent::NotificationError(format!("Bluetooth pairing: {problem}")));
+                    }
+                }
+            }
+        }
+    }
+
+    /// After an event or a check that may have put the phone in charge: if
+    /// it just took over, it gets `RSPlayer`'s volume.
+    fn volume_after(&self, was_in_charge: bool) {
+        if let Some(volume) = &self.volume {
+            volume.activated(&self.state.inputs, INPUT_ID, was_in_charge);
+        }
+    }
+}
+
+/// Log the problem, show it as a notification, and in the settings until
+/// the service runs.
+fn report_problem(state: &State, problem: &str) {
+    warn!("Bluetooth input not running: {problem}");
+    state.send(StateChangeEvent::NotificationError(format!("Bluetooth input: {problem}")));
+    let mut view = state.view.lock().expect("lock poisoned");
+    view.problem = Some(problem.to_string());
+    state.send_state(&view);
+}
+
+fn not_ready_message(state: BluezState, adapter: &str) -> String {
+    match state {
+        BluezState::NotRunning { installed: false } => "BlueZ is not installed (package bluez)".to_string(),
+        BluezState::NotRunning { installed: true } => "BlueZ (bluetoothd) does not run, start the bluetooth service".to_string(),
+        BluezState::NoAdapter => format!("no Bluetooth adapter {adapter}, waiting for it"),
+        BluezState::Ready => String::new(),
+    }
+}
+
+/// Handle the service's events and the server's changes until `stop`
+/// fires or `BlueZ` changes.
+#[allow(clippy::too_many_lines)]
+async fn serve(
+    ctx: &mut Context,
+    service: &BluetoothService,
+    mut events_rx: broadcast::Receiver<BluetoothEvent>,
+    mut watch: BluezWatch,
+    stop: &mut tokio::sync::oneshot::Receiver<()>,
+) -> Outcome {
+    // When to check whether a phone that ignored the pause should take
+    // over again, after local playback stopped.
+    let mut take_over_check: Option<tokio::time::Instant> = None;
+    // When to show local playback again after the phone's transport
+    // closed, unless the phone connects again first (codec switch).
+    let mut release_check: Option<tokio::time::Instant> = None;
+    // When the pairing window ends, to update the UI.
+    let mut pairing_end: Option<tokio::time::Instant> = None;
+    open_first_pairing(service, &ctx.settings).await;
+    loop {
+        tokio::select! {
+            _ = &mut *stop => break Outcome::Stop,
+            event = events_rx.recv() => match event {
+                Ok(event) => {
+                    match event {
+                        BluetoothEvent::TransportClosed { .. } => release_check = Some(tokio::time::Instant::now() + RELEASE_DELAY),
+                        BluetoothEvent::Connected { .. } => release_check = None,
+                        BluetoothEvent::PairingWindow { seconds } => {
+                            pairing_end = (seconds > 0).then(|| tokio::time::Instant::now() + Duration::from_secs(u64::from(seconds)));
+                        }
+                        _ => {}
+                    }
+                    // A phone paired or connected: the pairing window has
+                    // served its purpose. A phone that paired before and
+                    // pairs again only shows up as connecting, because
+                    // BlueZ still trusts it.
+                    let phone_arrived = matches!(event, BluetoothEvent::DeviceTrusted { .. } | BluetoothEvent::Connected { .. });
+                    let was_in_charge = ctx.state.in_charge();
+                    on_event(event, &ctx.state, &ctx.controller, ctx.volume.as_deref());
+                    if phone_arrived {
+                        on_command(Command::ClosePairing, service, &ctx.state).await;
+                    }
+                    // The phone takes over at RSPlayer's volume.
+                    ctx.volume_after(was_in_charge);
+                }
+                Err(broadcast::error::RecvError::Lagged(n)) => warn!("Bluetooth: {n} events dropped"),
+                Err(broadcast::error::RecvError::Closed) => break Outcome::Restart,
+            },
+            change = ctx.state_changes_rx.recv() => match change {
+                // Local playback may have stopped, or the room left its
+                // group: a phone that still plays may take over. Check a
+                // little later: between two songs local playback stops
+                // for a moment too.
+                Ok(StateChangeEvent::MultiroomGroupEvent(_) | StateChangeEvent::PlaybackStateEvent(_))
+                    if ctx.state.suspended.load(Ordering::SeqCst) =>
+                {
+                    take_over_check = Some(tokio::time::Instant::now() + TAKE_OVER_DELAY);
+                }
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => break Outcome::Stop,
+            },
+            () = tokio::time::sleep_until(release_check.unwrap_or_else(tokio::time::Instant::now)), if release_check.is_some() => {
+                release_check = None;
+                release(&ctx.state);
+            }
+            () = tokio::time::sleep_until(pairing_end.unwrap_or_else(tokio::time::Instant::now)), if pairing_end.is_some() => {
+                pairing_end = None;
+                ctx.state.send_state(&ctx.state.view.lock().expect("lock poisoned"));
+            }
+            () = tokio::time::sleep_until(take_over_check.unwrap_or_else(tokio::time::Instant::now)), if take_over_check.is_some() => {
+                take_over_check = None;
+                let was_in_charge = ctx.state.in_charge();
+                take_over_if_still_playing(&ctx.state, &ctx.controller);
+                ctx.volume_after(was_in_charge);
+            }
+            Some(command) = ctx.commands_rx.recv() => on_command(command, service, &ctx.state).await,
+            change = watch.changed(QUIET_WATCH) => match change {
+                Change::Restarted => {
+                    info!("Bluetooth: BlueZ restarted, registering again");
+                    break Outcome::Restart;
+                }
+                Change::Objects if ctx.bluez.state(&ctx.settings.adapter).await != BluezState::Ready => {
+                    info!("Bluetooth: adapter {} is gone", ctx.settings.adapter);
+                    break Outcome::Restart;
+                }
+                // Switched off (blocked by rfkill, or by another program),
+                // the registration stays. BlueZ switches the adapter on
+                // again once it may, and phones can connect again.
+                Change::Adapter => match ctx.bluez.powered(&ctx.settings.adapter).await {
+                    Some(false) => {
+                        // Not ready: the settings show the problem then.
+                        ctx.state.view.lock().expect("lock poisoned").ready = false;
+                        ctx.report(format!("adapter {} is off (switched off, or blocked: see rfkill list)", ctx.settings.adapter));
+                    }
+                    Some(true) if ctx.problem.is_some() => {
+                        info!("Bluetooth: adapter {} is on again", ctx.settings.adapter);
+                        ctx.problem = None;
+                        let mut view = ctx.state.view.lock().expect("lock poisoned");
+                        view.problem = None;
+                        view.ready = true;
+                        ctx.state.send_state(&view);
+                    }
+                    _ => {}
+                },
+                Change::Objects | Change::Timeout => {}
+                Change::Closed => {
+                    ctx.report(BUS_CLOSED.to_string());
+                    break Outcome::Stop;
+                }
+            },
+        }
+    }
+}
+
+/// The service stopped (`BlueZ` restarted, the adapter is gone, or the
+/// server stops), and with it the phone: local playback is shown again,
+/// and "not ready" until the service runs again.
+fn forget_phone(state: &State) {
+    state.streaming.store(false, Ordering::SeqCst);
+    {
+        let mut view = state.view.lock().expect("lock poisoned");
+        view.ready = false;
+        view.device = None;
+        view.codec = None;
+        view.pairing_until = None;
+    }
+    release(state);
+    state.send_state(&state.view.lock().expect("lock poisoned"));
 }
 
 /// A command for the phone, or for pairing.
@@ -900,6 +1141,16 @@ mod tests {
 
     /// Each track has its own file name, so the sleep timer sees a new
     /// track. Details the phone adds later keep the name.
+    #[test]
+    fn a_missing_adapter_is_reported_after_the_grace() {
+        use super::{adapter_grace_left, ADAPTER_GRACE};
+        use std::time::Duration;
+        assert_eq!(adapter_grace_left(Duration::ZERO), Some(ADAPTER_GRACE));
+        assert_eq!(adapter_grace_left(Duration::from_secs(2)), Some(Duration::from_secs(3)));
+        assert_eq!(adapter_grace_left(ADAPTER_GRACE), None);
+        assert_eq!(adapter_grace_left(Duration::from_secs(60)), None);
+    }
+
     #[test]
     fn each_phone_track_has_its_own_file_name() {
         let track = |title: &str| bluetooth::TrackInfo {

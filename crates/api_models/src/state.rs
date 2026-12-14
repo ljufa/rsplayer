@@ -177,6 +177,10 @@ pub struct BluetoothState {
     /// The adapter's Bluetooth name, as phones see it.
     #[serde(default)]
     pub name: Option<String>,
+    /// Why the service does not run (`BlueZ` missing, no adapter, a failed
+    /// start), while it waits to start.
+    #[serde(default)]
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

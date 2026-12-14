@@ -45,7 +45,11 @@ pub fn BluetoothSection(settings: Signal<Settings>, on_save: EventHandler<()>, o
                     if let Some(live) = live {
                         div { class: "mt-2 text-sm space-y-1",
                             if !live.ready {
-                                p { class: "text-warning", "Not running: check the notifications and the server log." }
+                                if let Some(problem) = &live.problem {
+                                    p { class: "text-warning", "Not running: {problem}" }
+                                } else {
+                                    p { class: "opacity-60", "Starting." }
+                                }
                             } else if let Some(device) = &live.device {
                                 p {
                                     i { class: "material-icons text-sm align-middle mr-1", "bluetooth_connected" }

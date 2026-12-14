@@ -6,8 +6,9 @@
 //! [`BluetoothInput`] reports nothing and [`prepare`] starts nothing.
 //!
 //! [`prepare`] runs in the composition root, and `lib.rs` spawns the returned
-//! [`Runner`], which starts the service, and stops it when the server shuts
-//! down. Settings are read once, at server start.
+//! [`Runner`]. It waits for `BlueZ` and the adapter, starts the service, starts
+//! it again after `BlueZ` restarted or the adapter came back, and stops it
+//! when the server shuts down. Settings are read once, at server start.
 
 #[cfg(all(target_os = "linux", feature = "bluetooth"))]
 mod service;
@@ -118,8 +119,8 @@ pub struct Running {
 
 impl Running {
     /// Shut the service down when the server stops: unregister from `BlueZ`
-    /// and restore the adapter's pairing settings. Waits at most two
-    /// seconds.
+    /// and restore the adapter's pairing settings and name. Waits at most
+    /// two seconds.
     #[allow(clippy::unused_async)]
     pub async fn stop(self) {
         #[cfg(all(target_os = "linux", feature = "bluetooth"))]
@@ -134,6 +135,22 @@ impl Running {
     }
 }
 
+/// Whether Bluetooth input can work here.
+///
+/// It needs a build with it, on a system with a system D-Bus to reach
+/// `BlueZ` over (a container usually has none). `BlueZ` itself and the
+/// adapter may come later: the runner waits for them.
+pub fn supported() -> bool {
+    #[cfg(all(target_os = "linux", feature = "bluetooth"))]
+    {
+        bluetooth::presence::system_bus_present()
+    }
+    #[cfg(not(all(target_os = "linux", feature = "bluetooth")))]
+    {
+        false
+    }
+}
+
 /// The Bluetooth input as configured. `server` is only called when it is
 /// enabled. No runner when it is off or this build has no Bluetooth.
 pub fn prepare(settings: &BluetoothSettings, server: impl FnOnce() -> ServerParts) -> (BluetoothInput, Option<Runner>) {
@@ -142,6 +159,10 @@ pub fn prepare(settings: &BluetoothSettings, server: impl FnOnce() -> ServerPart
     }
     #[cfg(all(target_os = "linux", feature = "bluetooth"))]
     {
+        if !supported() {
+            log::warn!("Bluetooth input is enabled, but this system has no system D-Bus to reach BlueZ over");
+            return (BluetoothInput::default(), None);
+        }
         let (handle, inner) = service::prepare(settings.clone(), server());
         (BluetoothInput { handle: Some(handle) }, Some(Runner { inner }))
     }

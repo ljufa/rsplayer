@@ -47,8 +47,9 @@ pub struct Settings {
     pub demo_mode: bool,
     #[serde(default)]
     pub desktop_mode: bool,
-    /// The server can take Bluetooth input: built with it, on Linux. Set by
-    /// the server when it reports the settings.
+    /// The server can take Bluetooth input: built with it, on Linux, with a
+    /// system D-Bus to reach `BlueZ` over. Set by the server when it reports
+    /// the settings.
     #[serde(default)]
     pub bluetooth_available: bool,
     #[serde(default)]

@@ -369,7 +369,7 @@ async fn run(
         plugins.stop().await;
     }
 
-    // Unregister from BlueZ and give the adapter its pairing settings back.
+    // Unregister from BlueZ and give the adapter its pairing settings and name back.
     if let Some(bluetooth) = bluetooth {
         bluetooth.stop().await;
     }
