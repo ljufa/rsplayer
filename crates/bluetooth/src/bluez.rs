@@ -22,6 +22,14 @@ pub trait Adapter {
     fn set_alias(&self, value: &str) -> zbus::Result<()>;
     #[zbus(property)]
     fn alias(&self) -> zbus::Result<String>;
+    /// The system's name for the adapter. Setting the alias to "" goes back
+    /// to it.
+    #[zbus(property)]
+    fn name(&self) -> zbus::Result<String>;
+    /// The services the adapter offers, among them [`A2DP_SINK_UUID`] while
+    /// any program has an A2DP sink endpoint registered.
+    #[zbus(property, name = "UUIDs")]
+    fn uuids(&self) -> zbus::Result<Vec<String>>;
     #[zbus(property)]
     fn set_pairable(&self, value: bool) -> zbus::Result<()>;
     #[zbus(property)]

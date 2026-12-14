@@ -91,7 +91,7 @@ pub struct BluetoothSettings {
     #[serde(default)]
     pub enabled: bool,
     /// Name phones show for this player. Empty: keep the adapter's current
-    /// name. `BlueZ` stores it, so it stays after Bluetooth input is off.
+    /// name. The adapter's own name comes back when Bluetooth input stops.
     #[serde(default)]
     #[validate(length(max = BluetoothSettings::NAME_MAX_LEN))]
     pub name: String,
