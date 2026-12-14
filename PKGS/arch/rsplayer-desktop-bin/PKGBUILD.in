@@ -8,9 +8,8 @@ pkgrel=1
 pkgdesc="Hi-fi music player with bit-perfect playback (desktop app)"
 url="https://github.com/ljufa/rsplayer"
 license=('MIT')
-depends=('webkit2gtk-4.1' 'gtk3' 'glib2' 'librsvg' 'alsa-lib' 'dbus' 'libgcc' 'glibc' 'hicolor-icon-theme')
+depends=('webkit2gtk-4.1' 'gtk3' 'glib2' 'librsvg' 'alsa-lib' 'dbus' 'libgcc' 'glibc' 'hicolor-icon-theme' 'polkit')
 optdepends=('libayatana-appindicator: system tray icon'
-            'polkit: mount SMB/NFS music shares'
             'nfs-utils: mount NFS music shares'
             'cifs-utils: mount SMB music shares')
 provides=('rsplayer-desktop')
