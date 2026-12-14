@@ -35,7 +35,8 @@
 //! Module map: `service` (start/stop, adapter, registration) → `endpoint`
 //! (`BlueZ` `MediaEndpoint1` per codec, transport watcher) → `session` (one
 //! stream on its own thread) → `rtp` + `codec::*` → sink. Alongside runs
-//! `player` (AVRCP metadata).
+//! `player` (AVRCP metadata). [`presence`] tells a host when to start the
+//! service again: after `BlueZ` restarted, or once the adapter is there.
 //!
 //! Linux only. On other targets the crate is empty.
 #![cfg(target_os = "linux")]
@@ -47,6 +48,7 @@ pub mod codec;
 mod endpoint;
 mod event;
 mod player;
+pub mod presence;
 mod rtp;
 mod service;
 mod session;
