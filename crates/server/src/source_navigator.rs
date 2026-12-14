@@ -22,7 +22,8 @@ pub struct AppSourceNavigator {
 impl SourceNavigator for AppSourceNavigator {
     fn song_for(&self, source: &PlaybackSource) -> Option<Song> {
         match source {
-            PlaybackSource::Queue => None,
+            // A receiver plugin's track is reported by the plugin.
+            PlaybackSource::Queue | PlaybackSource::External { .. } => None,
             PlaybackSource::Radio(station) => Some(station_song(station)),
             PlaybackSource::Podcast { episode_id, .. } => self
                 .podcast_service
@@ -33,7 +34,7 @@ impl SourceNavigator for AppSourceNavigator {
 
     fn next(&self, source: &PlaybackSource, finished: bool) -> Option<PlaybackSource> {
         match source {
-            PlaybackSource::Queue => None,
+            PlaybackSource::Queue | PlaybackSource::External { .. } => None,
             PlaybackSource::Radio(station) => {
                 adjacent_station(&self.metadata_service.get_zap_stations(), &station.url, true).map(PlaybackSource::Radio)
             }
@@ -51,7 +52,7 @@ impl SourceNavigator for AppSourceNavigator {
 
     fn prev(&self, source: &PlaybackSource) -> Option<PlaybackSource> {
         match source {
-            PlaybackSource::Queue => None,
+            PlaybackSource::Queue | PlaybackSource::External { .. } => None,
             PlaybackSource::Radio(station) => {
                 adjacent_station(&self.metadata_service.get_zap_stations(), &station.url, false).map(PlaybackSource::Radio)
             }

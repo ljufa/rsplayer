@@ -20,6 +20,7 @@ pub mod browse_api;
 pub mod command_context;
 pub mod command_handler;
 pub mod composition_root;
+mod plugin_receivers;
 pub mod directory_listing;
 pub mod metadata_commands;
 #[cfg_attr(target_os = "linux", path = "mount_service_linux.rs")]
@@ -154,6 +155,7 @@ async fn run(
         playlist_service,
         queue_service,
         player_service,
+        external_inputs,
         podcast_service,
         scrobble_service,
         audio_service,
@@ -192,7 +194,7 @@ async fn run(
         );
     info!("HTTP servers started.");
 
-    let plugins = start_plugins(config, &state_changes_tx);
+    let plugins = start_plugins(config, &state_changes_tx, &external_inputs);
 
     if let Some(service) = usb_service.clone() {
         usb::spawn_receiver_thread(
@@ -257,6 +259,7 @@ async fn run(
     let sleep_timer_future = sleep_timer::run(
         Arc::new(sleep_timer::ServerPlayerControl {
             player_service: player_service.clone(),
+            external_inputs: external_inputs.clone(),
             follower_active: multiroom_follower_active.clone(),
             commands_tx: player_commands_tx.clone(),
             system_commands_tx: system_commands_tx.clone(),
@@ -277,6 +280,7 @@ async fn run(
     select! {
         _ = spawn(command_handler::handle_user_commands(
                     player_service,
+                    external_inputs,
                     metadata_service,
                     playlist_service,
                     queue_service,
@@ -354,6 +358,7 @@ async fn run(
 fn start_plugins(
     config: &ArcConfiguration,
     changes_tx: &tokio::sync::broadcast::Sender<api_models::state::StateChangeEvent>,
+    external_inputs: &Arc<playback::rsp::external_input::ExternalInputs>,
 ) -> Option<plugin_host::PluginHost> {
     if cfg!(target_os = "android") || std::env::var("DEMO_MODE").is_ok() {
         return None;
@@ -372,6 +377,7 @@ fn start_plugins(
             host_version: env!("CARGO_PKG_VERSION").to_string(),
             settings: config.get_settings().plugin_settings,
             timing: plugin_host::Timing::default(),
+            receivers: Some(Arc::new(plugin_receivers::PluginReceivers(external_inputs.clone()))),
         },
         changes_tx,
     );

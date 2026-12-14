@@ -1,5 +1,6 @@
 use api_models::{
     common::{dur_to_string, PlayerCommand, QueueCommand, UserCommand},
+    playback_source::PlaybackSource,
     player::Song,
     state::CurrentQueueQuery,
 };
@@ -125,17 +126,21 @@ pub fn QueuePage() -> Element {
                 }
             }
 
-            // ── Radio/podcast playing outside the queue ─────────────────────
+            // ── Radio/podcast/receiver playing outside the queue ────────────
             if !state.playback_source.read().is_queue() {
                 div { class: "flex items-center gap-2 px-3 py-2 bg-primary/10 text-sm",
                     i { class: "material-icons text-base text-primary",
-                        if state.playback_source.read().is_radio() { "radio" } else { "podcasts" }
+                        match &*state.playback_source.read() {
+                            PlaybackSource::Radio(_) => "radio",
+                            PlaybackSource::External { .. } => "cast_connected",
+                            _ => "podcasts",
+                        }
                     }
                     span { class: "flex-1 min-w-0 truncate",
-                        if state.playback_source.read().is_radio() {
-                            "Radio is playing, the queue is paused where you left it."
-                        } else {
-                            "A podcast is playing, the queue is paused where you left it."
+                        match &*state.playback_source.read() {
+                            PlaybackSource::Radio(_) => "Radio is playing, the queue is paused where you left it.".to_string(),
+                            PlaybackSource::External { name, .. } => format!("{name} is playing, the queue is paused where you left it."),
+                            _ => "A podcast is playing, the queue is paused where you left it.".to_string(),
                         }
                     }
                     button {

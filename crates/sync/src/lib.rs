@@ -457,7 +457,8 @@ impl Service {
         info!("Joined multiroom group led by '{leader_name}'.");
         self.busy.store(true, Ordering::SeqCst);
         self.follower_active.store(true, Ordering::SeqCst);
-        self.player.stop_current_song();
+        // Stops local playback and makes a receiver plugin in charge yield.
+        self.player.claim_output();
         self.role = Role::Follower { leader_name, conn };
         self.emit_group_event();
     }

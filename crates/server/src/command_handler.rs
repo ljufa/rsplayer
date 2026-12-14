@@ -40,6 +40,7 @@ use crate::system_commands::handle_system_command;
 #[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 pub async fn handle_user_commands(
     player_service: Arc<PlayerService>,
+    external_inputs: Arc<playback::rsp::external_input::ExternalInputs>,
     metadata_service: Arc<MetadataService>,
     playlist_service: Arc<PlaylistService>,
     queue_service: Arc<QueueService>,
@@ -58,6 +59,7 @@ pub async fn handle_user_commands(
 ) {
     let ctx = CommandContext::new(
         player_service,
+        external_inputs,
         metadata_service,
         playlist_service,
         queue_service,

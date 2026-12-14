@@ -46,11 +46,12 @@ pub struct Listen {
 
 impl ScrobbleTrack {
     /// The track to report for `song`, or `None` when it must not be
-    /// scrobbled: no artist or title, a stream URL (radio, podcast episode)
-    /// or a podcast episode queued as a song.
+    /// scrobbled: no artist or title, a stream URL (radio, podcast episode),
+    /// a podcast episode queued as a song, or a receiver plugin's track
+    /// (Spotify scrobbles those itself).
     #[must_use]
     pub fn from_song(song: &Song) -> Option<Self> {
-        if is_stream(&song.file) || song.podcast_episode_id().is_some() {
+        if is_stream(&song.file) || song.podcast_episode_id().is_some() || song.is_external() {
             return None;
         }
         let artist = non_empty(song.artist.as_deref())?;
@@ -176,6 +177,13 @@ mod tests {
         let mut s = song();
         s.file = "rs3:nas/a.flac".into();
         assert!(ScrobbleTrack::from_song(&s).is_some());
+    }
+
+    #[test]
+    fn receiver_plugin_tracks_are_not_scrobbled() {
+        let mut s = song();
+        s.file = Song::external_file("spotify", "spotify:track:abc");
+        assert!(ScrobbleTrack::from_song(&s).is_none());
     }
 
     #[test]

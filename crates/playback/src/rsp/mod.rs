@@ -16,6 +16,7 @@ mod audio_source;
 mod device_capabilities;
 mod dsd;
 mod interruptible_source;
+pub mod external_input;
 pub mod live_sink;
 mod playback_config;
 mod playback_context;

@@ -9,6 +9,13 @@
 //! host → plugin   notification  event       PlayerEvent        (event listeners)
 //! host → plugin   notification  shutdown    (then stdin closes)
 //! plugin → host   notification  notify      NotifyParams       (shown in the UI)
+//!
+//! receivers (see [`receiver`]), plus an audio connection:
+//! plugin → host   notification  receiver.activate | receiver.release
+//! plugin → host   notification  receiver.now_playing  NowPlaying
+//! plugin → host   notification  receiver.state        StateParams
+//! plugin → host   notification  receiver.position     PositionParams
+//! host → plugin   notification  receiver.control      ControlParams
 //! ```
 //!
 //! This crate deliberately does not use `RSPlayer`'s internal types:
@@ -19,6 +26,7 @@
 //! both sides ignore what they do not know.
 
 pub mod manifest;
+pub mod receiver;
 pub mod rpc;
 
 pub use manifest::{Capability, Executable, Manifest, SettingKind, SettingSpec};
@@ -57,6 +65,9 @@ pub struct InitializeParams {
     /// user set.
     #[serde(default)]
     pub settings: Map<String, Value>,
+    /// Where to send audio (plugins with the `receiver` capability).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio: Option<receiver::AudioEndpoint>,
 }
 
 /// The answer to `initialize`. An error answer instead makes the host give

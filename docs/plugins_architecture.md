@@ -1,6 +1,6 @@
 # Plugins Architecture (Design)
 
-> **Status:** step 1 of the [roadmap](#roadmap) is implemented: the plugin protocol, a Rust SDK, and the host that finds, starts and supervises plugins, with the event listener capability. Receivers and catalog providers are design only and may change.
+> **Status:** implemented: the plugin protocol, a Rust SDK, and the host that finds, starts and supervises plugins, with the event listener and receiver capabilities (a test-tone receiver in `rsplayer_plugins` exercises the latter). Catalog providers are design only and may change.
 
 Community plugins let RSPlayer support online services and other integrations (Spotify Connect, AirPlay, Bandcamp, Internet Archive, Home Assistant, ...) without putting them in core. The motivating case is a Spotify Connect receiver.
 
@@ -43,19 +43,20 @@ The plugin receives player events: track changes, play state, position, volume. 
 
 Plugins do **not** see `StateChangeEvent`. The host translates the few player events into the stable `PlayerEvent` type of the plugin API (`plugin_host/src/events.rs`). UI replies, library scans, VU levels and everything else stay inside. The built-in scrobblers already work from the same events and could become listener plugins once the API has settled.
 
-### Receiver (planned)
+### Receiver (implemented)
 
 Something else (a phone app, a cloud service) picks what plays and the plugin delivers PCM. Examples: Spotify Connect (librespot), AirPlay, UPnP/DLNA renderer.
 
-Host side:
+Player side (`crates/playback/src/rsp/external_input.rs`, `live_sink.rs`):
 
-- A receiver is **not** a `PlaybackSource`. It lays itself over local playback ("in charge"), so the queue and the playback source survive and local playback resumes where it left off. It bypasses the player thread.
-- Its PCM goes through a live sink: a jitter buffer that absorbs network jitter and the sender's clock drift, in front of the normal output path (resampling, DSP, VU, software volume). This does not exist on main yet.
-- While a receiver is in charge, the UI shows its track, status and position, and transport commands go to it. Commands it cannot do come back as a message for the user.
-- Starting local playback makes the receiver pause its remote side and free the output (a hook that runs before local playback starts).
-- While the room is a multiroom follower, the leader owns the output and a receiver must not take over.
+- A receiver is **not** the player's `PlaybackSource`. `ExternalInputs` puts it *in charge* of the output on top of local playback: local playback pauses like Pause, and the queue, the player's own source and its resume position stay as they were. Only for display, clients get `PlaybackSource::External { id, name }` (the UI shows "Playing from Spotify" with a Back to queue button).
+- While a receiver is in charge, the UI shows the track, state and position it reports, and play, pause, next, previous and seek go to it as `InputControl`s. Its track's `Song::file` is `external:<plugin id>:<uri>`; such tracks are not scrobbled (the service does that itself) and not liked or counted.
+- The player does not persist the receiver's state as its own (`PlayerService::pause_for_external` / `end_external`), so Back to queue continues the queue song where it was.
+- Starting local playback by any path (play, next, a queue item, a station, Back to queue) runs the player's output-claimed hook first: the receiver gets `InputControl::Yield` and its output is closed before local playback opens it. Joining a multiroom group as a follower does the same (`PlayerService::claim_output`), and a grouped follower refuses receivers.
+- Being in charge and holding the device are separate: the receiver opens a stream (`open_stream`, a `LiveSink`) while it plays and closes it when paused, so the device is free in between.
+- The live sink plays PCM that arrives while it plays, through the normal output path (device rate conversion, DSP, VU, software volume). Two clock modes per stream: **paced** for decoders such as librespot (push blocks when 150 ms are queued, samples pass untouched) and **realtime** for network senders on their own clock (jitter buffer, rubato async resampler driven by a slow PI controller on the buffer level, at most 0.3 % speed change). `cargo run -p playback --example live_sink_probe` exercises it on the default device.
 
-These parts are the same for any receiver, so they belong in a host-side `ExternalInput` abstraction that a `PluginReceiver` (IPC) implements, and any future built-in receiver too.
+The arbiter works with any `InputController`, so a future built-in receiver can use it as well as plugins. For plugins, the server adapts it to the host's `Receivers` trait (`crates/server/src/plugin_receivers.rs`): plugin tracks become songs with `file` = `external:<id>:<uri>`, controls become `receiver.control` messages.
 
 ### Catalog Provider (planned)
 
@@ -77,29 +78,39 @@ JSON-RPC 2.0 over the plugin's stdin and stdout, one message per line. Whatever 
 
 | Direction | Kind | Method | Params / result |
 |-----------|------|--------|-----------------|
-| host → plugin | request | `initialize` | `{api_version, plugin_id, host_version, data_dir, settings}` → `{api_version}` |
+| host → plugin | request | `initialize` | `{api_version, plugin_id, host_version, data_dir, settings, audio?}` → `{api_version}`; `audio` = `{address, token}` for receivers |
 | host → plugin | notification | `event` | a `PlayerEvent`, e.g. `{"type": "track_changed", "track": {...}}` (event listeners only) |
 | host → plugin | notification | `shutdown` | none; stdin closes right after |
 | plugin → host | notification | `notify` | `{level: "info" \| "error", message}`, shown in the web UI |
+| plugin → host | notification | `receiver.activate` | none: take charge before audio (optional, opening a stream does it) |
+| plugin → host | notification | `receiver.release` | none: the session ended, local playback shows again |
+| plugin → host | notification | `receiver.now_playing` | `{track, image_url?}` |
+| plugin → host | notification | `receiver.state` | `{state: "playing" \| "paused" \| "stopped"}` |
+| plugin → host | notification | `receiver.position` | `{position_ms, duration_ms?}`, about once a second while playing |
+| host → plugin | notification | `receiver.control` | `{action: "play" \| "pause" \| "next" \| "prev" \| "seek" \| "yield", position_ms?}` |
 
 - `initialize` is the first message. An error answer, no answer within 10 s, or another `api_version` counts as a failed start.
 - Requests from a plugin to a method the host does not know get a `-32601` (method not found) error, so newer plugins can probe.
 - Compatibility: a new API version only for breaking changes. Within a version, new optional fields, methods and event types may be added, and both sides ignore what they do not know (the SDK skips unknown event types).
 
-Planned for receivers and catalogs: `control {transport}`, `yield`, `set_volume`, `browse`, `search`, `resolve`, `settings_changed`, and plugin → host `stream_started {format}`, `stream_stopped`, `now_playing`, `volume_changed`.
+Receiver reports sent before the plugin is in charge (a track announced before its audio starts) are kept and shown when it takes charge. `yield` means RSPlayer took the output back; the plugin should pause on its side, and takes charge again by opening a stream.
 
-### Audio channel (planned, receivers)
+Planned: `set_volume` / `volume_changed` for receivers, `browse`, `search`, `resolve` for catalogs, `settings_changed`.
 
-A second byte stream, so audio never waits behind JSON: a Unix domain socket on Linux and macOS, a named pipe on Windows. The host creates it and passes its path in `initialize`.
+### Audio channel (implemented, receivers)
 
-- Each stream starts with a header: sample rate, channels, sample format (`f32le` or `s16le`). Then interleaved frames. A new header starts a new stream (format change); `stream_stopped` ends it.
-- Throughput is small (44.1 kHz stereo f32 is about 350 KB/s), so plain sockets are enough.
+A TCP connection to the loopback address from `initialize` (`audio.address`), so audio never waits behind JSON and it works the same on Linux, macOS and Windows. The host listens once a receiver is installed.
+
+- The plugin connects and sends one JSON line: `{token, rate, channels, format: "f32le" | "s16le", clock: "paced" | "realtime"}`. The token is a secret per plugin run, so other local processes cannot play. The host answers `ok` or `error: <reason>` (not in charge and refused, for example on a multiroom follower).
+- Then interleaved samples until the stream ends. One connection is one stream: the plugin closes it when playback pauses or stops (the output is freed) and connects again to resume or to change format. When RSPlayer takes the output back it closes the connection.
+- **Paced** streams (decoders such as librespot) are acknowledged: after each read the host sends the total bytes it has taken so far (8 bytes, little endian), once they are in the live sink's queue, which waits while it is full. The plugin keeps at most 100 ms written but not acknowledged. Socket buffers alone would let it run seconds ahead, and a pause would be heard seconds late. **Realtime** streams get no acknowledgements; the live sink corrects their clock drift instead.
+- Throughput is small (44.1 kHz stereo f32 is about 350 KB/s).
 
 ## Rust SDK
 
-`crates/plugin_sdk` (`rsplayer_plugin_sdk`): blocking and std-only, so a plugin decides for itself whether it needs an async runtime. Implement the `Plugin` trait (`initialize`, `on_event`, `shutdown`, all optional) and call `rsplayer_plugin_sdk::run(plugin)` from `main`. `Host` (cloneable, usable from any thread) sends notifications. The SDK handles the handshake, version check, unknown methods and unknown events.
+`crates/plugin_sdk` (`rsplayer_plugin_sdk`): blocking and std-only, so a plugin decides for itself whether it needs an async runtime. Implement the `Plugin` trait (`initialize`, `on_event`, `on_control`, `shutdown`, all optional) and call `rsplayer_plugin_sdk::run(plugin)` from `main`. `Host` (cloneable, usable from any thread) sends notifications and, for receivers, `now_playing`, `playback_state`, `position`, `activate`, `release`, and opens audio streams: `open_audio(rate, channels, format, clock)` returns an `AudioWriter` (`write_f32` / `write_s16`, flow control included) that ends the stream when dropped and fails once RSPlayer took the output back. The SDK handles the handshake, version check, unknown methods and unknown events.
 
-Example: `crates/plugin_sdk/examples/event_logger.rs` with its manifest `event_logger.plugin.toml` writes every player event to a file in its data directory.
+Example: `crates/plugin_sdk/examples/event_logger.rs` with its manifest `event_logger.plugin.toml` writes every player event to a file in its data directory. The receiver example is `test-tone` in `rsplayer_plugins`.
 
 ## Manifest
 
@@ -152,6 +163,14 @@ cargo make run_local
 
 The log shows `Plugin event-logger running`, the web UI shows the plugin's notification, and playing something appends events to `.run/plugin_data/event-logger/events.log`.
 
+The test-tone receiver, from `rsplayer_plugins` next to this repository:
+
+```bash
+cd ../rsplayer_plugins && scripts/package.sh test-tone --install ../rsplayer/.run
+```
+
+Five seconds after RSPlayer starts, it takes over: the player page shows "Playing from Test tone" and a 440 Hz "track" (at 10 % level), and play/pause/next/previous/seek control it. Back to queue (or playing anything local) makes it yield.
+
 ## Distribution
 
 1. **Manual:** unpack a plugin directory into `plugins/`. Works now.
@@ -183,7 +202,7 @@ Lives in its own repository, not in RSPlayer. Needs the receiver capability.
 
 1. **Plugin core (done, 2026-12):** protocol crate, Rust SDK with an example, host (discovery, manifest checks, process supervision, handshake, notifications), event listener capability, plugin settings in `Settings`.
 2. **Settings page:** list plugins with their status, enable/disable, render manifest settings, mask secrets, `settings_changed` without a restart.
-3. **Receivers:** `ExternalInput` seam in the server, live sink, audio channel, `PluginReceiver`. Build the Spotify plugin against it.
+3. **Receivers (done, 2026-12):** live sink, `ExternalInputs` arbiter, receiver protocol and audio channel in the API, host and SDK, test-tone receiver. Next: volume both ways, then the Spotify plugin in `rsplayer_plugins`.
 4. **Catalog providers:** `plugin:` song keys, `resolve` into `HttpRangeSource`, generic browse/search page.
 5. **Plugin index** and install from the UI.
 
@@ -200,8 +219,14 @@ Lives in its own repository, not in RSPlayer. Needs the receiver capability.
 | `crates/plugin_host/src/supervisor.rs` | One plugin's process: start, `initialize`, events, notifications, restarts, stop |
 | `crates/plugin_host/src/events.rs` | `StateChangeEvent` to `PlayerEvent` |
 | `crates/plugin_host/src/lib.rs` | `PluginHost`: start all, statuses, stop all |
+| `crates/plugin_api/src/receiver.rs` | Receiver methods, `StreamHeader`, `ControlParams`, paced window |
+| `crates/plugin_host/src/receiver.rs` | `Receivers` trait, token `Registry`, `AudioServer` (audio connections, acknowledgements) |
+| `crates/server/src/plugin_receivers.rs` | `Receivers` on top of `ExternalInputs` |
 | `crates/api_models/src/plugin.rs` | `PluginSettings`, `PluginStatus`, `PluginState` |
 | `crates/server/src/lib.rs` | `start_plugins`: paths, Android/demo exclusion, stop on shutdown |
+| `crates/playback/src/rsp/external_input.rs` | `ExternalInputs`: which receiver is in charge, `InputControl`, streams |
+| `crates/playback/src/rsp/live_sink.rs` | `LiveSink`: paced and realtime PCM playback, drift controller |
+| `crates/server/src/player_commands.rs` | Transport commands to the receiver in charge |
 
 ## Open Questions
 

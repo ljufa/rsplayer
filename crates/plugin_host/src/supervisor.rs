@@ -5,23 +5,30 @@
 //! minute counts as healthy again. After five failures in a row without
 //! such a healthy run it is marked failed and left alone until `RSPlayer`
 //! restarts.
+//!
+//! A receiver gets a new audio token per run. When the run ends (exit,
+//! crash, stop) the token is forgotten and the plugin released, so the
+//! player shows local playback again.
 
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use api_models::plugin::PluginState;
 use api_models::state::StateChangeEvent;
 use log::{debug, info, warn};
 use rsplayer_plugin_api::rpc::code;
+use rsplayer_plugin_api::receiver::{self, AudioEndpoint, ControlAction, ControlParams, NowPlaying, PositionParams, StateParams};
 use rsplayer_plugin_api::{API_VERSION, InitializeParams, InitializeResult, Message, NotifyLevel, NotifyParams, method};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::sync::{broadcast, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::events::translate;
+use crate::receiver::{Controller, Entry, Receivers, Registry, new_token};
 use crate::status::Statuses;
 
 /// What to run.
@@ -37,7 +44,66 @@ pub struct Spec {
     pub settings: Map<String, Value>,
     /// Gets player events (`event_listener`).
     pub listens: bool,
+    /// Set for receivers.
+    pub receiver: Option<ReceiverLink>,
     pub host_version: String,
+}
+
+/// What a receiver plugin needs from the host.
+#[derive(Clone)]
+pub struct ReceiverLink {
+    pub receivers: Arc<dyn Receivers>,
+    pub registry: Registry,
+    /// The audio server's address.
+    pub address: String,
+}
+
+impl std::fmt::Debug for ReceiverLink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReceiverLink").field("address", &self.address).finish_non_exhaustive()
+    }
+}
+
+/// One run's registration as a receiver: forgets the token and releases the
+/// output when the run ends, however it ends.
+struct ReceiverRun {
+    link: ReceiverLink,
+    id: String,
+    token: String,
+    controller: Controller,
+    controls: mpsc::UnboundedReceiver<ControlParams>,
+}
+
+impl ReceiverRun {
+    fn new(link: &ReceiverLink, id: &str, name: &str) -> Self {
+        let token = new_token();
+        let (tx, controls) = mpsc::unbounded_channel();
+        let controller: Controller = Arc::new(move |control| {
+            let _ = tx.send(control);
+        });
+        link.registry.insert(
+            token.clone(),
+            Entry {
+                id: id.to_string(),
+                name: name.to_string(),
+                controller: controller.clone(),
+            },
+        );
+        Self {
+            link: link.clone(),
+            id: id.to_string(),
+            token,
+            controller,
+            controls,
+        }
+    }
+}
+
+impl Drop for ReceiverRun {
+    fn drop(&mut self) {
+        self.link.registry.remove(&self.token);
+        self.link.receivers.release(&self.id);
+    }
 }
 
 /// Delays and limits. Tests shorten them.
@@ -138,12 +204,16 @@ async fn run_once(
         return Exit::Failed("no stdio pipes".to_string());
     };
     tokio::spawn(log_stderr(spec.id.clone(), stderr));
+    let mut receiver_run = spec.receiver.as_ref().map(|link| ReceiverRun::new(link, &spec.id, &spec.name));
     let mut conn = Connection {
         id: &spec.id,
         name: &spec.name,
         stdin: Some(stdin),
         lines: BufReader::new(stdout).lines(),
         changes_tx,
+        receiver: receiver_run
+            .as_ref()
+            .map(|run| (run.link.receivers.clone(), run.controller.clone())),
     };
 
     // Initialize. A stop request in the meantime is handled once it answered.
@@ -153,6 +223,10 @@ async fn run_once(
         host_version: spec.host_version.clone(),
         data_dir: spec.data_dir.to_string_lossy().into_owned(),
         settings: spec.settings.clone(),
+        audio: receiver_run.as_ref().map(|run| AudioEndpoint {
+            address: run.link.address.clone(),
+            token: run.token.clone(),
+        }),
     };
     if let Err(e) = conn.send(&Message::request(1, method::INITIALIZE, &init)).await {
         return Exit::Failed(format!("initialize: {e}"));
@@ -180,6 +254,11 @@ async fn run_once(
                 Some(message) => conn.handle_call(message).await,
                 None => return Exit::Failed(exited(&mut child, "").await),
             },
+            Some(control) = next_control(&mut receiver_run) => {
+                if let Err(e) = conn.send(&Message::notification(receiver::method::CONTROL, &control)).await {
+                    return Exit::Failed(format!("cannot send a control: {e}"));
+                }
+            }
             event = next_event(&mut events) => match event {
                 Ok(event) => {
                     if let Some(event) = translate(&event)
@@ -240,6 +319,13 @@ async fn exited(child: &mut Child, when: &str) -> String {
     }
 }
 
+async fn next_control(run: &mut Option<ReceiverRun>) -> Option<ControlParams> {
+    match run {
+        Some(run) => run.controls.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn next_event(events: &mut Option<broadcast::Receiver<StateChangeEvent>>) -> Result<StateChangeEvent, broadcast::error::RecvError> {
     match events {
         Some(rx) => rx.recv().await,
@@ -262,6 +348,8 @@ struct Connection<'a> {
     stdin: Option<ChildStdin>,
     lines: Lines<BufReader<ChildStdout>>,
     changes_tx: &'a broadcast::Sender<StateChangeEvent>,
+    /// Set for receivers: the player, and how it reaches this plugin.
+    receiver: Option<(Arc<dyn Receivers>, Controller)>,
 }
 
 impl Connection<'_> {
@@ -330,6 +418,7 @@ impl Connection<'_> {
                 }
                 Err(e) => debug!("Plugin {}: bad notify: {e}", self.id),
             },
+            (m, None) if m.starts_with("receiver.") => self.handle_receiver(m, &message),
             (_, Some(id)) => {
                 let answer = Message::error(id, code::METHOD_NOT_FOUND, format!("unknown method {method}"));
                 if let Err(e) = self.send(&answer).await {
@@ -337,6 +426,44 @@ impl Connection<'_> {
                 }
             }
             (_, None) => debug!("Plugin {}: unknown notification {method}", self.id),
+        }
+    }
+
+    /// A `receiver.*` notification. Ignored from plugins that are not
+    /// receivers.
+    fn handle_receiver(&self, method: &str, message: &Message) {
+        let Some((receivers, controller)) = &self.receiver else {
+            debug!("Plugin {}: {method} but not a receiver", self.id);
+            return;
+        };
+        let id = self.id;
+        match method {
+            receiver::method::ACTIVATE => {
+                if let Err(e) = receivers.activate(id, self.name, controller.clone()) {
+                    info!("Plugin {id}: cannot take the output: {e}");
+                    let _ = self
+                        .changes_tx
+                        .send(StateChangeEvent::NotificationError(format!("{}: cannot play here: {e}", self.name)));
+                    controller(ControlParams {
+                        action: ControlAction::Yield,
+                        position_ms: None,
+                    });
+                }
+            }
+            receiver::method::RELEASE => receivers.release(id),
+            receiver::method::NOW_PLAYING => match message.params_as::<NowPlaying>() {
+                Ok(now) => receivers.now_playing(id, now),
+                Err(e) => debug!("Plugin {id}: bad {method}: {e}"),
+            },
+            receiver::method::STATE => match message.params_as::<StateParams>() {
+                Ok(params) => receivers.set_state(id, params.state),
+                Err(e) => debug!("Plugin {id}: bad {method}: {e}"),
+            },
+            receiver::method::POSITION => match message.params_as::<PositionParams>() {
+                Ok(position) => receivers.set_position(id, position),
+                Err(e) => debug!("Plugin {id}: bad {method}: {e}"),
+            },
+            _ => debug!("Plugin {id}: unknown notification {method}"),
         }
     }
 }
@@ -371,6 +498,7 @@ mod tests {
             data_dir: dir.join("data"),
             settings: Map::new(),
             listens,
+            receiver: None,
             host_version: "0".into(),
         }
     }
@@ -512,5 +640,66 @@ read line
         let answer = Message::parse(&std::fs::read_to_string(answer).unwrap()).unwrap();
         assert_eq!(answer.id, Some(9.into()));
         assert_eq!(answer.error.unwrap().code, code::METHOD_NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn receiver_reports_reach_the_player_and_controls_reach_the_plugin() {
+        use crate::receiver::tests::FakeReceivers;
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = format!(
+            "{ANSWER_INIT}\
+echo '{{\"jsonrpc\":\"2.0\",\"method\":\"receiver.activate\"}}'
+echo '{{\"jsonrpc\":\"2.0\",\"method\":\"receiver.now_playing\",\"params\":{{\"track\":{{\"uri\":\"tone:a\"}}}}}}'
+echo '{{\"jsonrpc\":\"2.0\",\"method\":\"receiver.state\",\"params\":{{\"state\":\"playing\"}}}}'
+echo '{{\"jsonrpc\":\"2.0\",\"method\":\"receiver.position\",\"params\":{{\"position_ms\":1500}}}}'
+while read line; do echo \"$line\" >> got.log; done
+"
+        );
+        let mut spec = script_plugin(dir.path(), &script, false);
+        let fake = Arc::new(FakeReceivers::default());
+        spec.receiver = Some(ReceiverLink {
+            receivers: fake.clone(),
+            registry: Registry::default(),
+            address: "127.0.0.1:9".into(),
+        });
+        let data = spec.data_dir.clone();
+        let (changes_tx, _) = broadcast::channel(64);
+        let statuses = Statuses::default();
+        let (stop_tx, stop_rx) = watch::channel(false);
+        let task = tokio::spawn(supervise(spec, quick(), changes_tx, statuses.clone(), stop_rx));
+
+        wait_for(&statuses, |s| *s == PluginState::Running).await;
+        for _ in 0..300 {
+            if fake.calls().len() >= 4 {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            fake.calls(),
+            vec!["activate test Test", "now_playing test tone:a", "state test Playing", "position test 1500"]
+        );
+        let init = std::fs::read_to_string(data.join("init.json")).unwrap();
+        assert!(init.contains(r#""audio":{"address":"127.0.0.1:9","token":""#), "{init}");
+
+        let controller = fake.controller.lock().unwrap().clone().unwrap();
+        controller(ControlParams {
+            action: ControlAction::Seek,
+            position_ms: Some(42),
+        });
+        let log = data.join("got.log");
+        for _ in 0..300 {
+            if std::fs::read_to_string(&log).is_ok_and(|l| l.contains("receiver.control")) {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        let got = std::fs::read_to_string(&log).unwrap();
+        assert!(got.contains(r#""method":"receiver.control","params":{"action":"seek","position_ms":42}"#), "{got}");
+
+        stop_tx.send(true).unwrap();
+        task.await.unwrap();
+        assert_eq!(fake.calls().last().map(String::as_str), Some("release test"));
     }
 }

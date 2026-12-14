@@ -20,6 +20,14 @@
 //! Next/Prev and at the end of an episode. The source is persisted, and the
 //! queue position is saved when leaving the queue so `return_to_queue`
 //! continues where the listener was.
+//!
+//! Receiver plugins (Spotify Connect, ...) play through the same output.
+//! The [`ExternalInputs`](crate::rsp::external_input::ExternalInputs)
+//! arbiter pauses local playback with [`PlayerService::pause_for_external`]
+//! when one takes over, and is told through the output-claimed hook
+//! whenever local playback is about to start, so it can make the receiver
+//! yield first. While a receiver is in charge, the player state it
+//! broadcasts is not persisted as the local player's.
 
 use fjall::{Database, Keyspace};
 use log::{debug, error, info, trace, warn};
@@ -46,6 +54,7 @@ use dsp::DspProcessor;
 
 use super::audio_source::is_http_stream;
 use super::symphonia::{OutputUnavailable, PlaybackResult};
+use crate::rsp::live_sink::{ClockMode, LiveSink, LiveSinkConfig};
 use crate::rsp::playback_config::PlaybackConfig;
 use crate::rsp::playback_context::PlaybackContext;
 use crate::rsp::tee::SyncTee;
@@ -141,7 +150,16 @@ pub struct PlayerService {
     resume_provider: Option<Arc<dyn ResumePositionProvider>>,
     source: SourceState,
     source_navigator: Option<Arc<dyn SourceNavigator>>,
+    /// Runs before local playback (or a multiroom follower) takes the audio
+    /// output: makes a receiver plugin in charge yield.
+    output_claimed_hook: Mutex<Option<OutputClaimedHook>>,
+    /// True while a receiver plugin is in charge: the state events then
+    /// describe its playback, not the local player's.
+    external_active: Arc<AtomicBool>,
 }
+
+/// See [`PlayerService::set_output_claimed_hook`].
+pub type OutputClaimedHook = Arc<dyn Fn() + Send + Sync>;
 
 const LAST_SONG_PAUSED_KEY: &str = "last_song_paused";
 const LAST_SONG_PROGRESS_KEY: &str = "last_played_song_progress";
@@ -217,6 +235,8 @@ impl PlayerService {
         let last_player_info_clone = last_player_info.clone();
         let last_song = Arc::new(Mutex::new(None));
         let last_song_clone = last_song.clone();
+        let external_active = Arc::new(AtomicBool::new(false));
+        let external_active_clone = external_active.clone();
 
         tokio::task::spawn(async move {
             let mut last_saved_secs: u64 = u64::MAX;
@@ -229,7 +249,16 @@ impl PlayerService {
                     }
                     Err(RecvError::Closed) => break,
                 };
+                // A receiver plugin's track, state and position are not
+                // the local player's: persisting them would lose the
+                // queue's resume point.
+                let external = external_active_clone.load(Ordering::Acquire);
                 match event {
+                    StateChangeEvent::SongTimeEvent(_)
+                    | StateChangeEvent::PlaybackStateEvent(_)
+                    | StateChangeEvent::CurrentSongEvent(_)
+                    | StateChangeEvent::PlayerInfoEvent(_)
+                        if external => {}
                     StateChangeEvent::SongTimeEvent(st) => {
                         let lt_secs = st.current_time.as_secs();
                         #[allow(clippy::cast_possible_truncation)]
@@ -314,6 +343,8 @@ impl PlayerService {
             resume_provider,
             source,
             source_navigator,
+            output_claimed_hook: Mutex::new(None),
+            external_active,
         };
         let last_played_song_progress = ps.get_last_played_song_time();
         if last_played_song_progress > 0 {
@@ -530,8 +561,76 @@ impl PlayerService {
         }
     }
 
+    /// Sets the hook run before local playback or a multiroom follower
+    /// takes the audio output, see [`Self::claim_output`].
+    pub fn set_output_claimed_hook(&self, hook: OutputClaimedHook) {
+        *self.output_claimed_hook.lock().expect("lock poisoned") = Some(hook);
+    }
+
+    /// Takes the audio output for something other than a receiver plugin:
+    /// makes a receiver in charge yield (the hook) and stops local
+    /// playback. Used by a multiroom follower joining a group; local
+    /// playback runs the hook itself whenever it starts.
+    pub fn claim_output(&self) {
+        self.run_output_claimed_hook();
+        self.stop_current_song();
+    }
+
+    fn run_output_claimed_hook(&self) {
+        let hook = self.output_claimed_hook.lock().expect("lock poisoned").clone();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    /// Hands the output to a receiver plugin: stops local playback like
+    /// Pause (resume continues at the same position) and stops persisting
+    /// player state until [`Self::end_external`].
+    pub fn pause_for_external(&self) {
+        let was_playing = self.is_playing();
+        self.stop_current_song();
+        if was_playing {
+            // The playback thread's own STOPPED and last position events may
+            // still be on their way and would be skipped once
+            // `external_active` is set: save them here.
+            _ = self.state_db.insert(LAST_SONG_PAUSED_KEY, "true");
+            let secs = self.last_known_time.load(Ordering::Relaxed).to_string();
+            _ = self.state_db.insert(LAST_SONG_PROGRESS_KEY, secs.as_bytes());
+        }
+        self.external_active.store(true, Ordering::Release);
+    }
+
+    /// The receiver plugin is no longer in charge: player state is the local
+    /// player's again.
+    pub fn end_external(&self) {
+        self.external_active.store(false, Ordering::Release);
+    }
+
+    /// Starts a [`LiveSink`] on this player's output, with its EQ, VU meter
+    /// and software volume, for a receiver plugin's audio.
+    pub fn start_live_sink(&self, rate: u32, channels: u16, mode: ClockMode, name: &str) -> anyhow::Result<LiveSink> {
+        LiveSink::start(
+            LiveSinkConfig {
+                rate,
+                channels,
+                mode,
+                audio_device: self.audio_device.clone(),
+                rsp_settings: self.rsp_settings.clone(),
+                name: name.to_string(),
+                before_open: None,
+            },
+            self.dsp_handle(),
+            self.software_gain_active.then(|| self.current_volume.clone()),
+            self.rsp_settings.vu_meter_enabled,
+            self.changes_tx.clone(),
+        )
+    }
+
     #[allow(clippy::too_many_lines)]
     fn play_all_in_queue(&self) -> JoinHandle<PlaybackResult> {
+        // Before the new thread opens the output: a receiver plugin in
+        // charge must close it first.
+        self.run_output_claimed_hook();
         let stop_signal = Arc::new(AtomicBool::new(false));
         *self.stop_signal.lock().expect("lock poisoned") = stop_signal.clone();
         let current_stop_signal = self.stop_signal.clone();
@@ -800,8 +899,9 @@ impl PlayerService {
                     retry_count = 0;
                     let advanced = match &current_source {
                         PlaybackSource::Queue => queue.move_current_to_next_song(),
-                        // A live stream that ended is not a cue to switch stations.
-                        PlaybackSource::Radio(_) => false,
+                        // A live stream that ended is not a cue to switch
+                        // stations. External is never the player's own source.
+                        PlaybackSource::Radio(_) | PlaybackSource::External { .. } => false,
                         PlaybackSource::Podcast { .. } => source_navigator
                             .as_ref()
                             .and_then(|n| n.next(&current_source, true))

@@ -5,16 +5,20 @@
 //! finds them ([`discovery`]) and runs each enabled one on its own task
 //! ([`supervisor`]): a separate process that speaks JSON-RPC over stdio,
 //! restarted with a growing delay when it dies. Event listeners get the
-//! player's events in the stable plugin form ([`events`]).
+//! player's events in the stable plugin form ([`events`]). Receivers play
+//! through the player's [`receiver::Receivers`] and send their audio to the
+//! [`receiver::AudioServer`], started when the first receiver is found.
 //!
 //! Settings (enabled, values) are read once at start.
 
 pub mod discovery;
 pub mod events;
+pub mod receiver;
 pub mod status;
 pub mod supervisor;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use api_models::plugin::{PluginSettings, PluginState, PluginStatus};
@@ -36,6 +40,8 @@ pub struct HostConfig {
     pub host_version: String,
     pub settings: PluginSettings,
     pub timing: Timing,
+    /// The player, for receiver plugins. `None`: receivers are not started.
+    pub receivers: Option<Arc<dyn receiver::Receivers>>,
 }
 
 /// The running plugins.
@@ -44,6 +50,8 @@ pub struct PluginHost {
     stop_tx: watch::Sender<bool>,
     tasks: Vec<JoinHandle<()>>,
     stop_grace: Duration,
+    /// Kept for its lifetime: dropping it stops accepting audio.
+    _audio: Option<receiver::AudioServer>,
 }
 
 impl PluginHost {
@@ -54,6 +62,8 @@ impl PluginHost {
         let statuses = Statuses::default();
         let (stop_tx, stop_rx) = watch::channel(false);
         let mut tasks = Vec::new();
+        let registry = receiver::Registry::default();
+        let mut audio: Option<receiver::AudioServer> = None;
         for found in discovery::discover(&config.plugins_dir) {
             let (manifest, executable) = match found.plugin {
                 Ok(plugin) => plugin,
@@ -79,8 +89,21 @@ impl PluginHost {
                 info!("Plugin {} {} is disabled", manifest.id, manifest.version);
                 continue;
             }
+            let receiver = if manifest.capabilities.contains(&Capability::Receiver) {
+                match receiver_link(config, &registry, &mut audio) {
+                    Ok(link) => Some(link),
+                    Err(reason) => {
+                        warn!("Plugin {}: {reason}", manifest.id);
+                        statuses.set(&manifest.id, PluginState::Invalid(reason));
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
             info!("Starting plugin {} {}", manifest.id, manifest.version);
             let spec = supervisor::Spec {
+                receiver,
                 data_dir: config.data_dir.join(&manifest.id),
                 settings: manifest.effective_settings(&config.settings.values(&manifest.id)),
                 listens: manifest.capabilities.contains(&Capability::EventListener),
@@ -103,6 +126,7 @@ impl PluginHost {
             stop_tx,
             tasks,
             stop_grace: config.timing.stop_grace,
+            _audio: audio,
         }
     }
 
@@ -124,6 +148,28 @@ impl PluginHost {
             warn!("Some plugins did not stop in time");
         }
     }
+}
+
+/// What a receiver plugin gets, starting the audio server for the first one.
+fn receiver_link(
+    config: &HostConfig,
+    registry: &receiver::Registry,
+    audio: &mut Option<receiver::AudioServer>,
+) -> Result<supervisor::ReceiverLink, String> {
+    let receivers = config
+        .receivers
+        .clone()
+        .ok_or_else(|| "receivers are not supported here".to_string())?;
+    if audio.is_none() {
+        let server = receiver::AudioServer::start(receivers.clone(), registry.clone())
+            .map_err(|e| format!("cannot listen for audio: {e}"))?;
+        *audio = Some(server);
+    }
+    Ok(supervisor::ReceiverLink {
+        receivers,
+        registry: registry.clone(),
+        address: audio.as_ref().map(receiver::AudioServer::address).unwrap_or_default(),
+    })
 }
 
 async fn futures_join(tasks: Vec<JoinHandle<()>>) {
@@ -168,6 +214,7 @@ mod tests {
                 host_version: "0".into(),
                 settings,
                 timing: Timing::default(),
+                receivers: None,
             },
             &changes_tx,
         );

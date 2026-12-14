@@ -60,6 +60,12 @@ pub async fn fetch_album_cover(song: &Song, is_radio: bool) -> Option<String> {
     if let Some(image_id) = &song.image_id {
         return Some(format!("/artwork/{image_id}"));
     }
+    // A receiver plugin (Spotify, ...) sends the service's own cover.
+    if song.is_external() {
+        if let Some(url) = song.image_url.as_ref().filter(|u| !u.trim().is_empty()) {
+            return Some(url.clone());
+        }
+    }
     let artist = song.artist.as_deref()?;
     if is_radio || song.file.starts_with("http://") || song.file.starts_with("https://") {
         // Radio: `album` holds the station description, so look the track up instead.
@@ -271,13 +277,14 @@ fn VUMeterCanvas(class: &'static str) -> Element {
 
 // ─── Playback source ─────────────────────────────────────────────────────────
 
-/// Shown while a station or episode plays directly: what is playing and a
-/// way back to the (untouched) queue.
+/// Shown while a station, an episode or a receiver plugin (Spotify, ...)
+/// plays: what is playing and a way back to the (untouched) queue.
 #[component]
 fn SourceBanner(ws: Signal<Option<WebSocket>>, source: PlaybackSource) -> Element {
     let (icon, label) = match &source {
         PlaybackSource::Radio(station) => ("radio", format!("Live radio · {}", station.name)),
         PlaybackSource::Podcast { .. } => ("podcasts", "Podcast".to_string()),
+        PlaybackSource::External { name, .. } => ("cast_connected", format!("Playing from {name}")),
         PlaybackSource::Queue => return rsx! {},
     };
     rsx! {
@@ -440,13 +447,15 @@ fn Controls(
     };
     let like_target = match &source {
         PlaybackSource::Radio(st) => station_uuid.as_ref().map(|_| LikeTarget::Station(st.clone())),
+        // Not in the library: nothing to like here.
+        PlaybackSource::External { .. } => None,
         _ => current_song.as_ref().map(|s| LikeTarget::Item(s.file.clone())),
     };
     let is_muted = volume.current == 0;
     // Live streams report no duration and cannot seek.
     let seekable = !source.is_radio() && !progress.total_time.is_zero();
     let (prev_title, next_title) = match &source {
-        PlaybackSource::Queue => ("Previous", "Next"),
+        PlaybackSource::Queue | PlaybackSource::External { .. } => ("Previous", "Next"),
         PlaybackSource::Radio(_) => ("Previous station", "Next station"),
         PlaybackSource::Podcast { .. } => ("Previous episode", "Next episode"),
     };

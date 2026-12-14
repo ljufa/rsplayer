@@ -142,6 +142,7 @@ sync = { path = "../sync" }
 podcast = { path = "../podcast" }
 scrobble = { path = "../scrobble" }
 plugin_host = { path = "../plugin_host" }
+rsplayer_plugin_api = { path = "../plugin_api" }
 cpal.workspace = true
 
 #logging

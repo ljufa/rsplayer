@@ -332,6 +332,9 @@ fn available_after_pause(settings: &Settings, linux: bool) -> AfterPause {
 /// user command channel, so it is ordered with the listener's own commands.
 pub struct ServerPlayerControl {
     pub player_service: Arc<PlayerService>,
+    /// A receiver plugin in charge is what plays; Pause reaches it through
+    /// the command channel like any other.
+    pub external_inputs: Arc<playback::rsp::external_input::ExternalInputs>,
     pub follower_active: Arc<AtomicBool>,
     pub commands_tx: mpsc::Sender<UserCommand>,
     pub system_commands_tx: mpsc::Sender<SystemCommand>,
@@ -340,17 +343,25 @@ pub struct ServerPlayerControl {
 
 impl PlayerControl for ServerPlayerControl {
     fn is_playing(&self) -> bool {
+        if let Some(input) = self.external_inputs.in_charge() {
+            return input.state == PlayerState::PLAYING;
+        }
         self.player_service.get_player_state() == PlayerState::PLAYING
     }
 
     fn current_track(&self) -> Option<CurrentTrack> {
+        if let Some(input) = self.external_inputs.in_charge() {
+            let song = input.song?;
+            let endless = input.progress.is_none_or(|p| p.total_time.is_zero());
+            return Some(CurrentTrack { file: song.file, endless });
+        }
         let song = self
             .player_service
             .get_current_song()
             .or_else(|| self.player_service.current_source_song())?;
         let endless = match self.player_service.playback_source() {
             PlaybackSource::Radio(_) => true,
-            PlaybackSource::Podcast { .. } => false,
+            PlaybackSource::Podcast { .. } | PlaybackSource::External { .. } => false,
             // A stream URL in the queue without a duration is a station too.
             PlaybackSource::Queue => {
                 (song.file.starts_with("http://") || song.file.starts_with("https://")) && song.time.is_none()

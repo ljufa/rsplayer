@@ -7152,6 +7152,7 @@ dependencies = [
  "plugin_host",
  "podcast",
  "rand 0.10.3",
+ "rsplayer_plugin_api",
  "rust-embed",
  "rustls",
  "scrobble",
@@ -7208,6 +7209,7 @@ name = "rsplayer_plugin_sdk"
 version = "0.1.0"
 dependencies = [
  "rsplayer_plugin_api",
+ "serde",
  "serde_json",
 ]
 

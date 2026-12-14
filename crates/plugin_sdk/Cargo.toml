@@ -9,4 +9,5 @@ license = "MIT"
 # needs an async runtime.
 [dependencies]
 rsplayer_plugin_api = { path = "../plugin_api" }
+serde.workspace = true
 serde_json.workspace = true

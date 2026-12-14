@@ -50,6 +50,8 @@ pub struct Manifest {
 pub enum Capability {
     /// Receives [`crate::PlayerEvent`]s.
     EventListener,
+    /// Plays audio chosen elsewhere, see [`crate::receiver`].
+    Receiver,
     #[serde(other)]
     Unknown,
 }

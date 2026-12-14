@@ -1,6 +1,7 @@
 //! [`CommandContext`] — the service bundle passed to every command handler,
 //! plus the `multiroom_follower_active` flag that locks local transport
-//! while grouped.
+//! while grouped, and the [`ExternalInputs`] arbiter that sends transport
+//! to a receiver plugin while one is in charge.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -18,11 +19,13 @@ use metadata::ports::{
     album_repository::ArcAlbumRepository, loudness_repository::ArcLoudnessRepository, song_repository::ArcSongRepository,
 };
 use metadata::queue_service::QueueService;
+use playback::rsp::external_input::ExternalInputs;
 use playback::rsp::player_service::PlayerService;
 use podcast::PodcastService;
 
 pub struct CommandContext {
     pub player_service: Arc<PlayerService>,
+    pub external_inputs: Arc<ExternalInputs>,
     pub metadata_service: Arc<MetadataService>,
     pub playlist_service: Arc<PlaylistService>,
     pub queue_service: Arc<QueueService>,
@@ -41,6 +44,7 @@ impl CommandContext {
     #[allow(clippy::too_many_arguments)]
     pub const fn new(
         player_service: Arc<PlayerService>,
+        external_inputs: Arc<ExternalInputs>,
         metadata_service: Arc<MetadataService>,
         playlist_service: Arc<PlaylistService>,
         queue_service: Arc<QueueService>,
@@ -55,6 +59,7 @@ impl CommandContext {
     ) -> Self {
         Self {
             player_service,
+            external_inputs,
             metadata_service,
             playlist_service,
             queue_service,
@@ -73,10 +78,14 @@ impl CommandContext {
         let _ = self.state_changes_sender.send(event);
     }
 
-    /// The song clients should display: what the player last broadcast while
-    /// playback is active (the live ICY title only exists there), otherwise
-    /// the current queue entry, station or episode.
+    /// The song clients should display: a receiver plugin's track while one
+    /// is in charge, what the player last broadcast while playback is
+    /// active (the live ICY title only exists there), otherwise the current
+    /// queue entry, station or episode.
     pub fn current_song(&self) -> Option<Song> {
+        if let Some(input) = self.external_inputs.in_charge() {
+            return input.song;
+        }
         let queued = self.player_service.current_source_song();
         let Some(mut live) = self.player_service.get_current_song() else {
             return queued;

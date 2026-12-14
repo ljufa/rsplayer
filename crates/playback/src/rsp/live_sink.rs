@@ -135,10 +135,11 @@ impl Shared {
     }
 }
 
-/// Handle to the sink thread. Dropping it stops playback at once.
+/// Handle to the sink thread. Dropping it (or [`Self::close`]) stops
+/// playback at once.
 pub struct LiveSink {
     shared: Arc<Shared>,
-    handle: Option<JoinHandle<()>>,
+    handle: Mutex<Option<JoinHandle<()>>>,
     rate: u32,
     channels: u16,
     mode: ClockMode,
@@ -176,7 +177,7 @@ impl LiveSink {
             .context("failed to spawn live sink thread")?;
         Ok(Self {
             shared,
-            handle: Some(handle),
+            handle: Mutex::new(Some(handle)),
             rate,
             channels,
             mode,
@@ -198,10 +199,14 @@ impl LiveSink {
     /// Queue interleaved samples. A paced stream waits while the queue is
     /// full and returns `false` if a reset or stop came first (the samples
     /// are dropped). A realtime stream never waits and drops the samples
-    /// (`false`) if far too much is queued already.
+    /// (`false`) if far too much is queued already. After [`Self::close`]
+    /// every push returns `false`.
     pub fn push(&self, samples: &[f32]) -> bool {
         if samples.is_empty() {
             return true;
+        }
+        if self.shared.stop.load(Ordering::Acquire) {
+            return false;
         }
         let generation = self.shared.generation.load(Ordering::Acquire);
         let mut queue = self.shared.queue();
@@ -264,13 +269,27 @@ impl LiveSink {
     }
 }
 
-impl Drop for LiveSink {
-    fn drop(&mut self) {
+impl LiveSink {
+    /// Stops the sink and waits until its output is closed. Later pushes
+    /// return `false`. For a sink shared with a feeding thread, which may
+    /// still hold it.
+    pub fn close(&self) {
         self.shared.stop.store(true, Ordering::Release);
         self.shared.changed.notify_all();
-        if let Some(handle) = self.handle.take() {
+        let handle = self.handle.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        if let Some(handle) = handle {
             let _ = handle.join();
         }
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.shared.stop.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for LiveSink {
+    fn drop(&mut self) {
+        self.close();
     }
 }
 

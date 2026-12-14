@@ -29,6 +29,7 @@ use metadata::ports::{
 };
 use metadata::queue_service::QueueService;
 use metadata::song_repository::FjallSongRepository;
+use playback::rsp::external_input::ExternalInputs;
 use playback::rsp::player_service::{PlayerService, ResumePositionProvider};
 use playback::rsp::tee::{SyncTee, TeeEvent};
 use podcast::PodcastService;
@@ -62,6 +63,9 @@ pub struct AppContainer {
     pub playlist_service: Arc<PlaylistService>,
     pub queue_service: Arc<QueueService>,
     pub player_service: Arc<PlayerService>,
+    /// Who is in charge of the audio output: the local player or a
+    /// receiver plugin.
+    pub external_inputs: Arc<ExternalInputs>,
     pub podcast_service: Arc<PodcastService>,
     pub scrobble_service: Arc<ScrobbleService>,
 
@@ -195,6 +199,7 @@ pub fn build_app_container(config: &ArcConfiguration, shared_db: &Arc<fjall::Dat
         })),
     );
     info!("Player service successfully created.");
+    let external_inputs = ExternalInputs::new(&player_service, multiroom_follower_active.clone(), state_changes_tx.clone());
 
     let scrobble_service = ScrobbleService::new(
         shared_db,
@@ -239,6 +244,7 @@ pub fn build_app_container(config: &ArcConfiguration, shared_db: &Arc<fjall::Dat
         playlist_service,
         queue_service,
         player_service,
+        external_inputs,
         podcast_service,
         scrobble_service,
         audio_service,
