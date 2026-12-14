@@ -7,7 +7,8 @@
 //! `audio_source` resolves paths/URLs into probed readers
 //! (`interruptible_source` runs network ones on a worker thread); `dsd` bypasses
 //! the PCM chain entirely; `tee`/`sync_sink` are the multiroom taps
-//! (documented in `docs/multiroom_architecture.md`).
+//! (documented in `docs/multiroom_architecture.md`). `live_sink` plays
+//! live PCM from receiver plugins, with clock-drift correction.
 
 mod audio_output;
 pub mod audio_host;
@@ -15,6 +16,7 @@ mod audio_source;
 mod device_capabilities;
 mod dsd;
 mod interruptible_source;
+pub mod live_sink;
 mod playback_config;
 mod playback_context;
 pub mod player_service;

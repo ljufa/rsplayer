@@ -4,6 +4,8 @@
 
 Community plugins let RSPlayer support online services and other integrations (Spotify Connect, AirPlay, Bandcamp, Internet Archive, Home Assistant, ...) without putting them in core. The motivating case is a Spotify Connect receiver.
 
+Plugins live in their own repository, `rsplayer_plugins`: a Cargo workspace with one directory per plugin and a packaging script that builds a plugin into the folder layout RSPlayer loads. This repository has the protocol, the SDK and the host.
+
 ## Goals and Non-Goals
 
 Goals:

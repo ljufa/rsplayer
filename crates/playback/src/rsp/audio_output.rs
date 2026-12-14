@@ -26,7 +26,7 @@ use rubato::{Fft, FixedSync, Resampler, WindowFunction};
 use std::sync::Arc;
 use symphonia::core::audio::{AudioSpec, GenericAudioBufferRef};
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::rsp::tee::MonoClock;
@@ -298,6 +298,8 @@ pub struct AudioOutput {
     /// the ring fill this yields the playback position for multiroom sync.
     device_latency_micros: Arc<AtomicU64>,
     latency_measured_at_micros: Arc<AtomicU64>,
+    /// The most samples one output callback asked for: the device period.
+    callback_samples_max: Arc<AtomicUsize>,
     output_rate: u32,
     output_channels: usize,
 }
@@ -566,6 +568,7 @@ impl AudioOutput {
         let error_count_clone = error_count.clone();
         let device_latency_micros = Arc::new(AtomicU64::new(0));
         let latency_measured_at_micros = Arc::new(AtomicU64::new(0));
+        let callback_samples_max = Arc::new(AtomicUsize::new(0));
 
         // Build the stream and format-specific writer in one match.
         // Each arm creates its own typed ring buffer and sample buffer.
@@ -577,6 +580,7 @@ impl AudioOutput {
                 let gain_level = software_gain.cloned();
                 let cb_latency = device_latency_micros.clone();
                 let cb_latency_at = latency_measured_at_micros.clone();
+                let cb_samples_max = callback_samples_max.clone();
                 let mut cb_samples_taken: u32 = 0;
                 let stream = device
                     .build_output_stream(
@@ -603,6 +607,7 @@ impl AudioOutput {
                                 // model in playback_lag_micros stays valid.
                                 cb_latency_at.store(MonoClock::now_micros(), Ordering::Relaxed);
                             }
+                            cb_samples_max.fetch_max(data.len(), Ordering::Relaxed);
                             let written = consumer.read(data).unwrap_or(0);
                             data[written..]
                                 .iter_mut()
@@ -759,6 +764,7 @@ impl AudioOutput {
             vu_meter,
             device_latency_micros,
             latency_measured_at_micros,
+            callback_samples_max,
             output_rate,
             output_channels,
         })
@@ -777,6 +783,22 @@ impl AudioOutput {
         let measured_at = self.latency_measured_at_micros.load(Ordering::Relaxed);
         let age = MonoClock::now_micros().saturating_sub(measured_at);
         ring_micros + latency.saturating_sub(age)
+    }
+
+    /// Audio written but still waiting in the ring buffer (the device's own
+    /// buffer not included). Live sources keep this small.
+    pub fn buffered_micros(&self) -> u64 {
+        let ring_frames = (self.ring_fill)() / self.output_channels.max(1);
+        ring_frames as u64 * 1_000_000 / u64::from(self.output_rate.max(1))
+    }
+
+    /// The device period: the most audio one output callback took. `None`
+    /// before the first callback. The ring must hold more than this, or the
+    /// callback plays silence for what is missing.
+    pub fn device_period_micros(&self) -> Option<u64> {
+        let samples = self.callback_samples_max.load(Ordering::Relaxed);
+        let frames = samples / self.output_channels.max(1);
+        (frames > 0).then(|| frames as u64 * 1_000_000 / u64::from(self.output_rate.max(1)))
     }
 
     /// True once the driver has reported at least one playback timestamp.
