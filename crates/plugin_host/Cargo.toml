@@ -1,0 +1,16 @@
+[package]
+name = "plugin_host"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+api_models = { path = "../api_models" }
+rsplayer_plugin_api = { path = "../plugin_api" }
+
+log.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+toml = "1"
+
+[dev-dependencies]
+tempfile = "3"

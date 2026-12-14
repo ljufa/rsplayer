@@ -12,6 +12,9 @@ members = [
     "crates/mount_helper",
     "crates/podcast",
     "crates/scrobble",
+    "crates/plugin_api",
+    "crates/plugin_sdk",
+    "crates/plugin_host",
     "web-ui", "crates/desktop",
 ]
 default-members = [
@@ -28,6 +31,9 @@ default-members = [
     "crates/mount_helper",
     "crates/podcast",
     "crates/scrobble",
+    "crates/plugin_api",
+    "crates/plugin_sdk",
+    "crates/plugin_host",
 ]
 resolver = "2"
 

@@ -141,6 +141,7 @@ hardware = { path = "../hardware" }
 sync = { path = "../sync" }
 podcast = { path = "../podcast" }
 scrobble = { path = "../scrobble" }
+plugin_host = { path = "../plugin_host" }
 cpal.workspace = true
 
 #logging

@@ -1,0 +1,12 @@
+[package]
+name = "rsplayer_plugin_sdk"
+version = "0.1.0"
+edition = "2024"
+description = "Write RSPlayer plugins in Rust"
+license = "MIT"
+
+# Blocking and std-only on purpose: a plugin decides for itself whether it
+# needs an async runtime.
+[dependencies]
+rsplayer_plugin_api = { path = "../plugin_api" }
+serde_json.workspace = true

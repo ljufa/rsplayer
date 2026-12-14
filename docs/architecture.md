@@ -17,6 +17,7 @@ carries the per-file detail — this page is the map.
 | `crates/metadata` | Library scanner, fjall repositories (songs/albums/stats/loudness), queue, playlists, radio metadata and saved radio stations, APE/DSF/DFF/SACD/Opus Symphonia plugins |
 | `crates/podcast` | Podcast subscriptions: directory search (iTunes / Podcast Index), RSS/Atom feed refresh (`feed-rs`), episode cache in fjall, per-episode resume position and played state |
 | `crates/scrobble` | Opt-in scrobbling to ListenBrainz and Last.fm: a pure state machine over player events (now playing, listened time, scrobble threshold), blocking `ureq` clients (Last.fm calls signed with the user's API secret), a per-service retry queue in fjall |
+| `crates/plugin_api`, `crates/plugin_sdk`, `crates/plugin_host` | Community plugins: the protocol (JSON-RPC over a plugin process's stdio, stable `PlayerEvent`s), a Rust SDK, and the host that finds, starts and supervises plugins. See [Plugins Architecture](plugins_architecture.md) |
 | `crates/dsp` | Parametric EQ (biquads, CamillaDSP-derived) with a lock-free config handoff to the audio thread |
 | `crates/sync` | Multiroom leader/follower over iroh QUIC — see the dedicated doc |
 | `crates/hardware` | Volume-control devices (ALSA/PipeWire/software/firmware), USB front-panel link, LIRC remote, platform/sandbox detection with first-launch playback defaults |
@@ -24,7 +25,7 @@ carries the per-file detail — this page is the map.
 | `crates/desktop` | Tauri wrapper: embeds the backend in-process, webview UI, OS media keys |
 | `web-ui` | Dioxus web frontend (not covered here) |
 
-Dependency direction (roughly): `server → {sync, playback, metadata, podcast, hardware, config, dsp} → api_models`. `playback` depends on `metadata` (probe/codec registries, loudness) and `dsp`; `sync` depends on `playback` (tee, sink); `hardware` depends on `wire`. `podcast` depends only on `api_models` and `config`; the server adapts it to playback's `ResumePositionProvider` so the two never depend on each other. `scrobble` also depends only on `api_models` and `config`: it learns everything from the `StateChangeEvent` broadcast.
+Dependency direction (roughly): `server → {sync, playback, metadata, podcast, hardware, config, dsp} → api_models`. `playback` depends on `metadata` (probe/codec registries, loudness) and `dsp`; `sync` depends on `playback` (tee, sink); `hardware` depends on `wire`. `podcast` depends only on `api_models` and `config`; the server adapts it to playback's `ResumePositionProvider` so the two never depend on each other. `scrobble` also depends only on `api_models` and `config`: it learns everything from the `StateChangeEvent` broadcast. `plugin_host` works the same way; `plugin_api` and `plugin_sdk` depend on no RSPlayer crate, so plugins build against them alone.
 
 ## Process Shape
 

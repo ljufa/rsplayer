@@ -1,0 +1,15 @@
+[package]
+name = "rsplayer_plugin_api"
+version = "0.1.0"
+edition = "2024"
+description = "Protocol types shared by RSPlayer and its plugins"
+license = "MIT"
+
+# No dependency on RSPlayer's internal crates: plugins build against this
+# crate alone, and RSPlayer can change its internals without breaking them.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+toml = "1"

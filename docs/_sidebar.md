@@ -11,6 +11,7 @@
   - [Building from Source](build.md)
   - [Backend Architecture](architecture.md)
   - [Multiroom Architecture](multiroom_architecture.md)
+  - [Plugins Architecture](plugins_architecture.md)
   - [Release Notes](release_notes.md)
   - [Feature Parity](feature_parity.md)
 - **Legal**

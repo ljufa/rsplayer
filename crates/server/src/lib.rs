@@ -5,7 +5,7 @@
 //! HTTP(S) servers + WebSocket fan-out, the user/system command handlers,
 //! the multiroom sync service, and shutdown signals (SIGTERM/ctrl-c, or the
 //! desktop app's oneshot). Whichever finishes first takes the process down;
-//! the database is persisted on the signal paths. If the audio device can't
+//! the database is persisted on the signal paths, and plugins are stopped. If the audio device can't
 //! be opened at startup the server comes up in *degraded* mode: settings UI
 //! only, so the user can fix the device selection remotely.
 //!
@@ -192,6 +192,8 @@ async fn run(
         );
     info!("HTTP servers started.");
 
+    let plugins = start_plugins(config, &state_changes_tx);
+
     if let Some(service) = usb_service.clone() {
         usb::spawn_receiver_thread(
             service.clone(),
@@ -340,6 +342,44 @@ async fn run(
             persist_db_on_shutdown(shared_db);
         }
     };
+
+    if let Some(plugins) = plugins {
+        plugins.stop().await;
+    }
+}
+
+/// Start the plugins installed in `plugins/` of the data directory (the
+/// working directory). Not on Android, which only runs executables bundled
+/// with the app, and not in demo mode.
+fn start_plugins(
+    config: &ArcConfiguration,
+    changes_tx: &tokio::sync::broadcast::Sender<api_models::state::StateChangeEvent>,
+) -> Option<plugin_host::PluginHost> {
+    if cfg!(target_os = "android") || std::env::var("DEMO_MODE").is_ok() {
+        return None;
+    }
+    let data_dir = match std::env::current_dir() {
+        Ok(dir) => dir,
+        Err(e) => {
+            warn!("Plugins not started, no working directory: {e}");
+            return None;
+        }
+    };
+    let host = plugin_host::PluginHost::start(
+        &plugin_host::HostConfig {
+            plugins_dir: data_dir.join("plugins"),
+            data_dir: data_dir.join("plugin_data"),
+            host_version: env!("CARGO_PKG_VERSION").to_string(),
+            settings: config.get_settings().plugin_settings,
+            timing: plugin_host::Timing::default(),
+        },
+        changes_tx,
+    );
+    let count = host.statuses().len();
+    if count > 0 {
+        info!("{count} plugin(s) found.");
+    }
+    Some(host)
 }
 
 fn persist_db_on_shutdown(db: &fjall::Database) {

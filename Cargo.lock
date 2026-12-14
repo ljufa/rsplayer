@@ -6373,6 +6373,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugin_host"
+version = "0.1.0"
+dependencies = [
+ "api_models",
+ "log",
+ "rsplayer_plugin_api",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml 1.2.0+spec-1.1.0",
+]
+
+[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7136,6 +7149,7 @@ dependencies = [
  "nix 0.31.3",
  "percent-encoding",
  "playback",
+ "plugin_host",
  "podcast",
  "rand 0.10.3",
  "rust-embed",
@@ -7178,6 +7192,23 @@ name = "rsplayer-mount-helper"
 version = "5.8.1"
 dependencies = [
  "nix 0.31.3",
+]
+
+[[package]]
+name = "rsplayer_plugin_api"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml 1.2.0+spec-1.1.0",
+]
+
+[[package]]
+name = "rsplayer_plugin_sdk"
+version = "0.1.0"
+dependencies = [
+ "rsplayer_plugin_api",
+ "serde_json",
 ]
 
 [[package]]

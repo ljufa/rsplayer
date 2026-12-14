@@ -74,6 +74,8 @@ pub struct Settings {
     pub scrobble_settings: crate::scrobble::ScrobbleSettings,
     #[serde(default)]
     pub subsonic_settings: SubsonicSettings,
+    #[serde(default)]
+    pub plugin_settings: crate::plugin::PluginSettings,
 }
 
 /// What happens when the sleep timer ends, besides pausing playback (which
@@ -1041,6 +1043,7 @@ impl Default for Settings {
             sleep_timer_settings: SleepTimerSettings::default(),
             scrobble_settings: crate::scrobble::ScrobbleSettings::default(),
             subsonic_settings: SubsonicSettings::default(),
+            plugin_settings: crate::plugin::PluginSettings::default(),
         }
     }
 }

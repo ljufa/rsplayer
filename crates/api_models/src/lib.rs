@@ -13,12 +13,14 @@
 //! hand-added and favorite radio stations; [`playback_source`]: whether the
 //! player plays the queue, a radio station or a podcast episode; [`scrobble`]:
 //! ListenBrainz/Last.fm scrobbling settings, commands and status;
-//! [`sleep_timer`]: the server-side "pause after N minutes" timer.
+//! [`sleep_timer`]: the server-side "pause after N minutes" timer;
+//! [`plugin`]: plugin settings and status.
 
 pub mod common;
 pub mod playback_source;
 pub mod player;
 pub mod playlist;
+pub mod plugin;
 pub mod podcast;
 pub mod radio;
 pub mod scrobble;

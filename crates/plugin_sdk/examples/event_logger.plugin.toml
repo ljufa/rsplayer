@@ -1,0 +1,18 @@
+# Manifest of the example plugin in event_logger.rs. To try it, see the
+# "Trying the example plugin" section of docs/plugins_architecture.md.
+id = "event-logger"
+name = "Event logger"
+version = "0.1.0"
+api_version = 1
+capabilities = ["event_listener"]
+description = "Writes what the player does to a file in the plugin's data directory."
+
+[executable]
+default = "event_logger"
+windows = "event_logger.exe"
+
+[[settings]]
+key = "file_name"
+label = "Log file"
+type = "string"
+default = "events.log"
