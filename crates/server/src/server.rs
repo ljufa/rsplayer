@@ -79,6 +79,8 @@ struct AppState {
     /// (eagerly at startup, before playback runs) and reuse the result until an
     /// explicit rescan is requested via `GET /api/settings?rescan=true`.
     audio_cards_cache: Arc<Mutex<Option<Vec<api_models::common::AudioCard>>>>,
+    /// The plugins' statuses (none on Android, in demo and degraded mode).
+    plugins: Option<plugin_host::Statuses>,
 }
 
 pub fn start(
@@ -87,6 +89,7 @@ pub fn start(
     config: &Config,
     browse: crate::browse_api::BrowseState,
     play_statistics: metadata::ports::play_statistics_repository::ArcPlayStatisticsRepository,
+    plugins: Option<plugin_host::Statuses>,
 ) -> (impl Future<Output = ()>, Option<impl Future<Output = ()>>, impl Future<Output = ()>) {
     // VU (20/s) and time events fill a small buffer within a second or two
     // on a throttled client (backgrounded Android WebView, slow Wi-Fi).
@@ -98,6 +101,7 @@ pub fn start(
         // Enumerate now, while nothing is playing yet — this is the one moment
         // an ASIO driver probe cannot interrupt a live stream.
         audio_cards_cache: Arc::new(Mutex::new(Some(enumerate_audio_cards()))),
+        plugins,
     };
 
     let subsonic = crate::subsonic::SubsonicState::new(browse.clone(), play_statistics, config.clone(), state.user_commands_tx.clone());
@@ -193,6 +197,7 @@ pub fn start_degraded(config: &Config, error: &anyhow::Error) -> impl Future<Out
             // Degraded mode may itself stem from an audio failure — enumerate
             // lazily on first request rather than risk a probe at startup.
             audio_cards_cache: Arc::new(Mutex::new(None)),
+            plugins: None,
         })
         .layer(cors);
 
@@ -218,6 +223,7 @@ fn build_router(state: AppState, browse: crate::browse_api::BrowseState, subsoni
     Router::new()
         .route("/api/ws", get(ws_handler))
         .route("/api/settings", get(get_settings).post(save_settings))
+        .route("/api/plugins", get(get_plugins))
         .route("/api/settings/ui", axum::routing::post(save_ui_preferences))
         .route("/music/{*path}", get(serve_music))
         .nest_service(
@@ -239,6 +245,15 @@ fn build_router(state: AppState, browse: crate::browse_api::BrowseState, subsoni
 
 async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
     ws.on_upgrade(move |socket| user_connected(socket, state.ws_broadcast.subscribe(), state.user_commands_tx))
+}
+
+/// The installed plugins with their status and declared settings, for the
+/// settings page. The values themselves are in the settings.
+async fn get_plugins(State(state): State<AppState>) -> Json<api_models::plugin::PluginsOverview> {
+    Json(api_models::plugin::PluginsOverview {
+        off_by_env: crate::plugins_off_by_env(),
+        plugins: state.plugins.as_ref().map(plugin_host::Statuses::all).unwrap_or_default(),
+    })
 }
 
 async fn get_settings(State(state): State<AppState>, Query(query): Query<HashMap<String, String>>) -> Json<Settings> {

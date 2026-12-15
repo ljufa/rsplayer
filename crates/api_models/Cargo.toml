@@ -5,6 +5,8 @@ edition = "2024"
 
 [dependencies]
 wire = { path = "../wire" }
+# For the plugin settings the manifests declare (serde only).
+rsplayer_plugin_api = { path = "../plugin_api" }
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true

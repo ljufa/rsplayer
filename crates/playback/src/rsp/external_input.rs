@@ -49,6 +49,9 @@ pub enum InputControl {
     Prev,
     /// Absolute position.
     Seek(Duration),
+    /// The player's volume, in percent of its range (for the remote side to
+    /// show; the player applies it itself).
+    Volume(u8),
     /// Something else took the output: stop playing (the input is no longer
     /// in charge when this arrives).
     Yield,
@@ -223,6 +226,7 @@ impl ExternalInputs {
             info!("{} takes over from {}", name, previous.info.name);
             previous.close_stream();
             previous.controller.control(InputControl::Yield);
+            self.keep_reports(previous.info);
         } else {
             self.local.pause_for_external();
         }
@@ -276,7 +280,23 @@ impl ExternalInputs {
         previous.close_stream();
         previous.controller.control(InputControl::Yield);
         info!("{} yields the audio output", previous.info.name);
+        self.keep_reports(previous.info);
         self.restore_local();
+    }
+
+    /// Keeps the reports of an input that yields, for when it takes charge
+    /// again: an input resuming the same track does not announce it again.
+    /// It pauses on a yield. (Called with the `active` lock held, which is
+    /// always taken before `pending`.)
+    fn keep_reports(&self, info: InChargeInfo) {
+        self.pending().insert(
+            info.id,
+            Pending {
+                song: info.song,
+                state: Some(PlayerState::PAUSED),
+                progress: info.progress,
+            },
+        );
     }
 
     fn restore_local(&self) {
@@ -568,6 +588,26 @@ mod tests {
         s.inputs.release("spotify");
         s.inputs.activate("spotify", "Spotify", Arc::new(Recorder::default())).unwrap();
         assert!(s.inputs.in_charge().unwrap().song.is_none());
+    }
+
+    #[test]
+    fn resuming_after_a_yield_shows_the_track_again() {
+        let mut s = setup();
+        s.inputs.activate("spotify", "Spotify", Arc::new(Recorder::default())).unwrap();
+        s.inputs.now_playing("spotify", song("spotify:track:1"));
+        s.inputs.set_state("spotify", PlayerState::PLAYING);
+        // Back to queue: local playback takes the output.
+        s.inputs.yield_active();
+        drain(&mut s.events);
+        // Play in the app: the same track resumes, not announced again.
+        s.inputs.activate("spotify", "Spotify", Arc::new(Recorder::default())).unwrap();
+        let info = s.inputs.in_charge().unwrap();
+        let shown = info.song.expect("the track from before the yield");
+        assert_eq!(shown.file, "external:spotify:spotify:track:1");
+        assert_eq!(info.state, PlayerState::PAUSED);
+        assert!(drain(&mut s.events).contains(&StateChangeEvent::CurrentSongEvent(shown)));
+        s.inputs.set_state("spotify", PlayerState::PLAYING);
+        assert_eq!(s.inputs.in_charge().unwrap().state, PlayerState::PLAYING);
     }
 
     #[test]

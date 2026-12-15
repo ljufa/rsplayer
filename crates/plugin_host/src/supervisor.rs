@@ -19,7 +19,7 @@ use api_models::plugin::PluginState;
 use api_models::state::StateChangeEvent;
 use log::{debug, info, warn};
 use rsplayer_plugin_api::rpc::code;
-use rsplayer_plugin_api::receiver::{self, AudioEndpoint, ControlAction, ControlParams, NowPlaying, PositionParams, StateParams};
+use rsplayer_plugin_api::receiver::{self, AudioEndpoint, ControlAction, ControlParams, NowPlaying, PositionParams, StateParams, VolumeParams};
 use rsplayer_plugin_api::{API_VERSION, InitializeParams, InitializeResult, Message, NotifyLevel, NotifyParams, method};
 use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
@@ -444,10 +444,7 @@ impl Connection<'_> {
                     let _ = self
                         .changes_tx
                         .send(StateChangeEvent::NotificationError(format!("{}: cannot play here: {e}", self.name)));
-                    controller(ControlParams {
-                        action: ControlAction::Yield,
-                        position_ms: None,
-                    });
+                    controller(ControlParams::new(ControlAction::Yield));
                 }
             }
             receiver::method::RELEASE => receivers.release(id),
@@ -461,6 +458,10 @@ impl Connection<'_> {
             },
             receiver::method::POSITION => match message.params_as::<PositionParams>() {
                 Ok(position) => receivers.set_position(id, position),
+                Err(e) => debug!("Plugin {id}: bad {method}: {e}"),
+            },
+            receiver::method::VOLUME => match message.params_as::<VolumeParams>() {
+                Ok(params) => receivers.set_volume(id, params.percent.min(100)),
                 Err(e) => debug!("Plugin {id}: bad {method}: {e}"),
             },
             _ => debug!("Plugin {id}: unknown notification {method}"),
@@ -653,6 +654,7 @@ echo '{{\"jsonrpc\":\"2.0\",\"method\":\"receiver.activate\"}}'
 echo '{{\"jsonrpc\":\"2.0\",\"method\":\"receiver.now_playing\",\"params\":{{\"track\":{{\"uri\":\"tone:a\"}}}}}}'
 echo '{{\"jsonrpc\":\"2.0\",\"method\":\"receiver.state\",\"params\":{{\"state\":\"playing\"}}}}'
 echo '{{\"jsonrpc\":\"2.0\",\"method\":\"receiver.position\",\"params\":{{\"position_ms\":1500}}}}'
+echo '{{\"jsonrpc\":\"2.0\",\"method\":\"receiver.volume\",\"params\":{{\"percent\":140}}}}'
 while read line; do echo \"$line\" >> got.log; done
 "
         );
@@ -671,14 +673,20 @@ while read line; do echo \"$line\" >> got.log; done
 
         wait_for(&statuses, |s| *s == PluginState::Running).await;
         for _ in 0..300 {
-            if fake.calls().len() >= 4 {
+            if fake.calls().len() >= 5 {
                 break;
             }
             sleep(Duration::from_millis(10)).await;
         }
         assert_eq!(
             fake.calls(),
-            vec!["activate test Test", "now_playing test tone:a", "state test Playing", "position test 1500"]
+            vec![
+                "activate test Test",
+                "now_playing test tone:a",
+                "state test Playing",
+                "position test 1500",
+                "volume test 100"
+            ]
         );
         let init = std::fs::read_to_string(data.join("init.json")).unwrap();
         assert!(init.contains(r#""audio":{"address":"127.0.0.1:9","token":""#), "{init}");
@@ -687,6 +695,7 @@ while read line; do echo \"$line\" >> got.log; done
         controller(ControlParams {
             action: ControlAction::Seek,
             position_ms: Some(42),
+            volume_percent: None,
         });
         let log = data.join("got.log");
         for _ in 0..300 {

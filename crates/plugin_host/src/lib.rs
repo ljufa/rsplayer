@@ -9,7 +9,7 @@
 //! through the player's [`receiver::Receivers`] and send their audio to the
 //! [`receiver::AudioServer`], started when the first receiver is found.
 //!
-//! Settings (enabled, values) are read once at start.
+//! Settings (all plugins on, each one on, values) are read once at start.
 
 pub mod discovery;
 pub mod events;
@@ -32,8 +32,10 @@ pub use status::Statuses;
 pub use supervisor::Timing;
 
 pub struct HostConfig {
-    /// Where plugins are installed, one directory each.
-    pub plugins_dir: PathBuf,
+    /// Where plugins are installed, one directory each, in priority order:
+    /// a plugin in an earlier directory hides the one with the same name in
+    /// later ones (the user's directory comes before the system one).
+    pub plugins_dirs: Vec<PathBuf>,
     /// Where plugins keep their files, one directory each (kept when a
     /// plugin is replaced by a newer version).
     pub data_dir: PathBuf,
@@ -64,7 +66,7 @@ impl PluginHost {
         let mut tasks = Vec::new();
         let registry = receiver::Registry::default();
         let mut audio: Option<receiver::AudioServer> = None;
-        for found in discovery::discover(&config.plugins_dir) {
+        for found in discovery::discover_all(&config.plugins_dirs) {
             let (manifest, executable) = match found.plugin {
                 Ok(plugin) => plugin,
                 Err(reason) => {
@@ -74,16 +76,22 @@ impl PluginHost {
                         name: found.dir_name,
                         version: String::new(),
                         state: PluginState::Invalid(reason),
+                        description: None,
+                        homepage: None,
+                        settings: Vec::new(),
                     });
                     continue;
                 }
             };
-            let enabled = config.settings.enabled(&manifest.id);
+            let enabled = config.settings.plugin_enabled(&manifest.id);
             statuses.insert(PluginStatus {
                 id: manifest.id.clone(),
                 name: manifest.name.clone(),
                 version: manifest.version.clone(),
                 state: if enabled { PluginState::Starting } else { PluginState::Disabled },
+                description: manifest.description.clone(),
+                homepage: manifest.homepage.clone(),
+                settings: manifest.settings.clone(),
             });
             if !enabled {
                 info!("Plugin {} {} is disabled", manifest.id, manifest.version);
@@ -134,6 +142,12 @@ impl PluginHost {
     #[must_use]
     pub fn statuses(&self) -> Vec<PluginStatus> {
         self.statuses.all()
+    }
+
+    /// A handle on the statuses that stays current, for the settings page.
+    #[must_use]
+    pub fn status_handle(&self) -> Statuses {
+        self.statuses.clone()
     }
 
     /// Stop all plugins and wait for them, at most a little longer than one
@@ -209,7 +223,7 @@ mod tests {
         let (changes_tx, _) = broadcast::channel(8);
         let host = PluginHost::start(
             &HostConfig {
-                plugins_dir: plugins,
+                plugins_dirs: vec![plugins],
                 data_dir: root.path().join("plugin_data"),
                 host_version: "0".into(),
                 settings,
@@ -223,6 +237,42 @@ mod tests {
         assert!(matches!(&statuses[0].state, PluginState::Invalid(r) if r.contains("plugin.toml")));
         assert_eq!(statuses[1].state, PluginState::Disabled);
         assert_eq!((statuses[1].name.as_str(), statuses[1].version.as_str()), ("Off", "2"));
+        assert!(!root.path().join("plugin_data").exists(), "nothing started");
+        host.stop().await;
+    }
+
+    #[tokio::test]
+    async fn plugins_switched_off_all_at_once_are_listed_with_their_settings() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("plugins").join("on");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("run"), "").unwrap();
+        std::fs::write(
+            dir.join("plugin.toml"),
+            "id = \"on\"\nname = \"On\"\nversion = \"1\"\napi_version = 1\ncapabilities = [\"event_listener\"]\n\
+             description = \"Says hello\"\n[executable]\ndefault = \"run\"\n\
+             [[settings]]\nkey = \"greeting\"\nlabel = \"Greeting\"\ntype = \"string\"\ndefault = \"hi\"\n",
+        )
+        .unwrap();
+        let (changes_tx, _) = broadcast::channel(8);
+        let host = PluginHost::start(
+            &HostConfig {
+                plugins_dirs: vec![root.path().join("plugins")],
+                data_dir: root.path().join("plugin_data"),
+                host_version: "0".into(),
+                settings: PluginSettings {
+                    enabled: false,
+                    ..PluginSettings::default()
+                },
+                timing: Timing::default(),
+                receivers: None,
+            },
+            &changes_tx,
+        );
+        let statuses = host.status_handle().all();
+        assert_eq!(statuses[0].state, PluginState::Disabled);
+        assert_eq!(statuses[0].description.as_deref(), Some("Says hello"));
+        assert_eq!(statuses[0].settings[0].key, "greeting");
         assert!(!root.path().join("plugin_data").exists(), "nothing started");
         host.stop().await;
     }

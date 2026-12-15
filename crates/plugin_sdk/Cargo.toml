@@ -8,6 +8,8 @@ license = "MIT"
 # Blocking and std-only on purpose: a plugin decides for itself whether it
 # needs an async runtime.
 [dependencies]
+# Plain versions, not inherited from the workspace: plugin repositories
+# build these crates outside of it (path or git dependency).
 rsplayer_plugin_api = { path = "../plugin_api" }
-serde.workspace = true
-serde_json.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

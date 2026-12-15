@@ -1,7 +1,15 @@
-//! Finding plugins: every directory in the plugins directory that holds a
-//! `plugin.toml`.
+//! Finding plugins: every directory in the plugins directories that holds
+//! a `plugin.toml`.
+//!
+//! There can be several plugins directories (the user's,
+//! and a system one for plugins from distribution packages); a plugin in an
+//! earlier one hides the plugin with the same directory name in later ones,
+//! so a copy installed by hand overrides the packaged one.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+
+use log::info;
 
 use rsplayer_plugin_api::{API_VERSION, Capability, Manifest};
 
@@ -34,6 +42,25 @@ pub fn discover(plugins_dir: &Path) -> Vec<Discovered> {
             Discovered { dir, dir_name, plugin }
         })
         .collect();
+    found.sort_by(|a, b| a.dir_name.cmp(&b.dir_name));
+    found
+}
+
+/// The plugins in `plugins_dirs`, sorted by directory name. For a
+/// directory name found in several of them, the first one's.
+#[must_use]
+pub fn discover_all(plugins_dirs: &[PathBuf]) -> Vec<Discovered> {
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    for plugins_dir in plugins_dirs {
+        for plugin in discover(plugins_dir) {
+            if seen.insert(plugin.dir_name.clone()) {
+                found.push(plugin);
+            } else {
+                info!("Plugin in {} is hidden by one with the same name in an earlier directory", plugin.dir.display());
+            }
+        }
+    }
     found.sort_by(|a, b| a.dir_name.cmp(&b.dir_name));
     found
 }
@@ -143,6 +170,22 @@ mod tests {
         std::fs::write(root.path().join("evil"), "").unwrap();
         plugin(root.path(), "escape", &manifest("escape", "").replace("default = \"run\"", "default = \"../evil\""), false);
         assert!(discover(root.path())[0].plugin.as_ref().unwrap_err().contains("not found"));
+    }
+
+    #[test]
+    fn the_user_copy_hides_the_packaged_one() {
+        let user = tempfile::tempdir().unwrap();
+        let system = tempfile::tempdir().unwrap();
+        plugin(user.path(), "spotify", &manifest("spotify", "").replace("version = \"1\"", "version = \"2\""), true);
+        plugin(system.path(), "spotify", &manifest("spotify", ""), true);
+        plugin(system.path(), "logger", &manifest("logger", ""), true);
+        let dirs = [user.path().to_path_buf(), system.path().to_path_buf(), PathBuf::from("/nonexistent")];
+        let found = discover_all(&dirs);
+        let names: Vec<&str> = found.iter().map(|d| d.dir_name.as_str()).collect();
+        assert_eq!(names, ["logger", "spotify"]);
+        let spotify = &found[1];
+        assert!(spotify.dir.starts_with(user.path()));
+        assert_eq!(spotify.plugin.as_ref().unwrap().0.version, "2");
     }
 
     #[test]

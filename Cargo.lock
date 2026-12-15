@@ -217,6 +217,7 @@ dependencies = [
  "num-derive 0.5.1",
  "num-traits",
  "regex",
+ "rsplayer_plugin_api",
  "serde",
  "serde_json",
  "strum",

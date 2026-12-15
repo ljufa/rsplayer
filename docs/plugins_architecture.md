@@ -58,6 +58,8 @@ Player side (`crates/playback/src/rsp/external_input.rs`, `live_sink.rs`):
 
 The arbiter works with any `InputController`, so a future built-in receiver can use it as well as plugins. For plugins, the server adapts it to the host's `Receivers` trait (`crates/server/src/plugin_receivers.rs`): plugin tracks become songs with `file` = `external:<id>:<uri>`, controls become `receiver.control` messages.
 
+Volume goes both ways while a plugin is in charge (`VolumeSync` in the same file), in percent of the player's volume range. The plugin's `receiver.volume` reports become `SetVol` system commands (saved and shown like a change from the UI); reports from a plugin not in charge are ignored, so an idle Spotify device never changes the volume. The player's volume changes reach the plugin as a `volume` control, and so does the current volume when it takes charge (read from the device then, since a PipeWire volume can change outside the player), so the phone's slider shows the player's volume. For a second after a plugin's report the player does not send its volume back (those changes are the report's echoes, or earlier steps of a dragged slider), and a report of the value the plugin was just told changes nothing. The player applies the volume (mixer or software gain); plugins must not scale the audio. With volume control off there is no sync.
+
 ### Catalog Provider (planned)
 
 The plugin answers browse and search, and RSPlayer plays the result. Examples: Jamendo, Internet Archive, Bandcamp purchases, yt-dlp, possibly Qobuz or Tidal.
@@ -87,15 +89,16 @@ JSON-RPC 2.0 over the plugin's stdin and stdout, one message per line. Whatever 
 | plugin → host | notification | `receiver.now_playing` | `{track, image_url?}` |
 | plugin → host | notification | `receiver.state` | `{state: "playing" \| "paused" \| "stopped"}` |
 | plugin → host | notification | `receiver.position` | `{position_ms, duration_ms?}`, about once a second while playing |
-| host → plugin | notification | `receiver.control` | `{action: "play" \| "pause" \| "next" \| "prev" \| "seek" \| "yield", position_ms?}` |
+| plugin → host | notification | `receiver.volume` | `{percent}`, 0 to 100: the remote side changed the volume |
+| host → plugin | notification | `receiver.control` | `{action: "play" \| "pause" \| "next" \| "prev" \| "seek" \| "volume" \| "yield", position_ms?, volume_percent?}` |
 
 - `initialize` is the first message. An error answer, no answer within 10 s, or another `api_version` counts as a failed start.
 - Requests from a plugin to a method the host does not know get a `-32601` (method not found) error, so newer plugins can probe.
 - Compatibility: a new API version only for breaking changes. Within a version, new optional fields, methods and event types may be added, and both sides ignore what they do not know (the SDK skips unknown event types).
 
-Receiver reports sent before the plugin is in charge (a track announced before its audio starts) are kept and shown when it takes charge. `yield` means RSPlayer took the output back; the plugin should pause on its side, and takes charge again by opening a stream.
+Receiver reports sent before the plugin is in charge (a track announced before its audio starts) are kept and shown when it takes charge. So are its last reports when it yields: a plugin resuming the same track does not announce it again. `yield` means RSPlayer took the output back; the plugin should pause on its side, and takes charge again by opening a stream.
 
-Planned: `set_volume` / `volume_changed` for receivers, `browse`, `search`, `resolve` for catalogs, `settings_changed`.
+Planned: `browse`, `search`, `resolve` for catalogs, `settings_changed`.
 
 ### Audio channel (implemented, receivers)
 
@@ -108,7 +111,7 @@ A TCP connection to the loopback address from `initialize` (`audio.address`), so
 
 ## Rust SDK
 
-`crates/plugin_sdk` (`rsplayer_plugin_sdk`): blocking and std-only, so a plugin decides for itself whether it needs an async runtime. Implement the `Plugin` trait (`initialize`, `on_event`, `on_control`, `shutdown`, all optional) and call `rsplayer_plugin_sdk::run(plugin)` from `main`. `Host` (cloneable, usable from any thread) sends notifications and, for receivers, `now_playing`, `playback_state`, `position`, `activate`, `release`, and opens audio streams: `open_audio(rate, channels, format, clock)` returns an `AudioWriter` (`write_f32` / `write_s16`, flow control included) that ends the stream when dropped and fails once RSPlayer took the output back. The SDK handles the handshake, version check, unknown methods and unknown events.
+`crates/plugin_sdk` (`rsplayer_plugin_sdk`): blocking and std-only, so a plugin decides for itself whether it needs an async runtime. Implement the `Plugin` trait (`initialize`, `on_event`, `on_control`, `shutdown`, all optional) and call `rsplayer_plugin_sdk::run(plugin)` from `main`. `Host` (cloneable, usable from any thread) sends notifications and, for receivers, `now_playing`, `playback_state`, `position`, `volume`, `activate`, `release`, and opens audio streams: `open_audio(rate, channels, format, clock)` returns an `AudioWriter` (`write_f32` / `write_s16`, flow control included) that ends the stream when dropped and fails once RSPlayer took the output back. The SDK handles the handshake, version check, unknown methods and unknown events.
 
 Example: `crates/plugin_sdk/examples/event_logger.rs` with its manifest `event_logger.plugin.toml` writes every player event to a file in its data directory. The receiver example is `test-tone` in `rsplayer_plugins`.
 
@@ -142,7 +145,8 @@ The host refuses a plugin whose id is not its directory name, whose executable i
 
 `crates/plugin_host`, started by the server after the HTTP servers (`crates/server/src/lib.rs`):
 
-- **Install:** a plugin is a directory in `plugins/` of the data directory (the server's working directory). It runs unless disabled in settings.
+- **Install:** a plugin is a directory in `plugins/` of the data directory (the server's working directory, `/opt/rsplayer` for the service), or on Linux in `/usr/lib/rsplayer/plugins/`, where plugin packages install. The data directory comes first: a plugin there hides the packaged one with the same name, so a copy installed by hand overrides a package. It runs unless disabled in settings.
+- **All off:** `plugin_settings.enabled` (Settings > Plugins > Enable plugins) starts no plugin; they are still listed. `RSPLAYER_PLUGINS=off` in the environment (for the service: `/opt/rsplayer/env`) does the same whatever the settings say, for troubleshooting.
 - **Data:** each plugin gets `plugin_data/<id>/`, its working directory and the place for tokens and caches. It is kept when the plugin is replaced by a newer version.
 - **Settings:** `Settings.plugin_settings.plugins.<id>` holds `enabled` (default true) and `settings` (values for the manifest's settings). The plugin gets the manifest defaults overridden by these values. Read once at server start.
 - **Process:** started in its own process group, so Ctrl-C in a terminal does not kill plugins behind the host's back. No console window on Windows.
@@ -173,10 +177,15 @@ Five seconds after RSPlayer starts, it takes over: the player page shows "Playin
 
 ## Distribution
 
-1. **Manual:** unpack a plugin directory into `plugins/`. Works now.
-2. **Plugin index (planned):** a JSON file in a GitHub repository listing plugins, versions, per-target archive URLs and SHA-256 checksums. Settings can install and update from it. Inclusion is a light review (it builds, it does what it says), not an endorsement.
+RSPlayer never downloads plugins: the user installs them, like RSPlayer itself.
 
-Desktop packages: Flatpak and Snap confinement may restrict running downloaded executables and mDNS; expect per-package work.
+1. **Packages (Linux):** each plugin is a deb, rpm and Arch package (`rsplayer-plugin-<id>`) installing into `/usr/lib/rsplayer/plugins/<id>/`, published as release assets of `rsplayer_plugins` and in the apt/dnf repository. They depend on the first RSPlayer version their protocol needs, and restart the service when installed or removed. Plugins have their own versions and releases, so a Spotify protocol change ships without an RSPlayer release.
+2. **Archives (macOS, Windows, anywhere):** unpack a plugin directory into `plugins/` of the data directory. `scripts/package.sh` in `rsplayer_plugins` makes them.
+3. **Plugin index (maybe later):** a list of plugins and archive URLs with checksums, for installing from the UI.
+
+The SDK and the protocol crate stay in this repository, next to the host they must match. Plugins depend on them by a git dependency pinned to an RSPlayer release tag (later crates.io).
+
+Desktop packages: Flatpak and Snap confinement cannot see `/usr/lib/rsplayer/plugins` and may restrict mDNS; archives in the data directory are the way there.
 
 ## Security
 
@@ -187,22 +196,22 @@ A plugin is arbitrary code running as the RSPlayer user. The install UI and the 
 - `secret` settings must be masked whenever settings leave the server (like the Subsonic password) once the settings page exists. Today the whole `Settings` tree, plugin values included, round-trips through `/api/settings`.
 - On Linux, optional hardening later (separate user, no access to the music library unless needed).
 
-## Example: Spotify Connect Plugin
+## Spotify Connect Plugin (implemented, beta)
 
-Lives in its own repository, not in RSPlayer. Needs the receiver capability.
+`plugins/spotify` in `rsplayer_plugins`, built on librespot 0.8 (no audio backend, rustls, the pure Rust mDNS responder, so it has no system library dependencies).
 
-- librespot with a custom `Sink` that writes PCM to the audio channel.
-- Spirc events become `now_playing` and `stream_started` / `stream_stopped`.
-- Host `control` and `yield` map to Spirc play, pause, next, previous, seek.
-- Volume both ways: Spotify's volume becomes RSPlayer's while it is in charge, and the reverse.
-- Zeroconf announcement and login happen inside the plugin. Credentials are cached in its data directory.
+- A custom librespot `Sink` opens a paced f32 stream at 44.1 kHz on `start` (taking charge of the output) and closes it on `stop`. A refused or closed stream is a sink error, on which librespot pauses, so the apps show it paused.
+- Player events become `now_playing` (title, artists, album, largest cover), `state` and `position` (librespot reports it every second). `SessionDisconnected` (another device took over) becomes `release`.
+- Controls map to Spirc play, pause, next, previous, seek; `yield` pauses.
+- A custom librespot `Mixer` does not scale the audio: Spotify volume changes become `receiver.volume`, and RSPlayer's `volume` control becomes `Spirc::set_volume`.
+- Discovery announces only the default route's address (Docker bridges and VPNs would be unreachable), on a fixed login port (43210, a setting) so one firewall rule works. Logins come from the apps (zeroconf); librespot caches the credentials in the plugin's data directory.
 - Needs Spotify Premium. Audio is at most 320 kbps Ogg Vorbis. When Spotify breaks librespot, a plugin update fixes it without an RSPlayer release.
 
 ## Roadmap
 
 1. **Plugin core (done, 2026-12):** protocol crate, Rust SDK with an example, host (discovery, manifest checks, process supervision, handshake, notifications), event listener capability, plugin settings in `Settings`.
-2. **Settings page:** list plugins with their status, enable/disable, render manifest settings, mask secrets, `settings_changed` without a restart.
-3. **Receivers (done, 2026-12):** live sink, `ExternalInputs` arbiter, receiver protocol and audio channel in the API, host and SDK, test-tone receiver. Next: volume both ways, then the Spotify plugin in `rsplayer_plugins`.
+2. **Settings page (done, 2026-12):** Settings > Plugins lists the plugins (`GET /api/plugins`: status, description, declared settings), with a switch for all of them, one per plugin, and fields generated from the manifest settings (secrets as password fields). Changes apply after a restart; `settings_changed` without a restart is a possible follow-up.
+3. **Receivers (done, 2026-12):** live sink, `ExternalInputs` arbiter, receiver protocol and audio channel in the API, host and SDK, test-tone receiver, volume both ways, Spotify Connect plugin in `rsplayer_plugins` (beta, waiting for a test with a Premium account).
 4. **Catalog providers:** `plugin:` song keys, `resolve` into `HttpRangeSource`, generic browse/search page.
 5. **Plugin index** and install from the UI.
 

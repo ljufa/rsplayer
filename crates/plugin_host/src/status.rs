@@ -25,6 +25,9 @@ impl Statuses {
                 name: id.to_string(),
                 version: String::new(),
                 state: PluginState::Stopped,
+                description: None,
+                homepage: None,
+                settings: Vec::new(),
             })
             .state = state;
     }

@@ -28,11 +28,15 @@
 //!
 //! A receiver (the `receiver` capability) plays audio chosen elsewhere.
 //! From its own threads it reports what plays ([`Host::now_playing`],
-//! [`Host::playback_state`], [`Host::position`]) and sends audio through an
+//! [`Host::playback_state`], [`Host::position`], [`Host::volume`]) and
+//! sends audio through an
 //! [`AudioWriter`] from [`Host::open_audio`]: open one when playback starts,
 //! drop it when playback pauses or stops. `RSPlayer`'s transport buttons
 //! arrive in [`Plugin::on_control`]; on [`ControlAction::Yield`] the player
-//! took the output back, and the writer fails from then on.
+//! took the output back, and the writer fails from then on. The player
+//! applies its own volume: show [`ControlAction::Volume`] on the remote
+//! side, report remote volume changes with [`Host::volume`], and do not
+//! scale the audio.
 
 use std::io::{self, BufRead, BufReader, Write};
 use std::net::TcpStream;
@@ -45,7 +49,7 @@ pub use rsplayer_plugin_api::receiver::{Clock, ControlAction, ControlParams, Now
 pub use rsplayer_plugin_api::{InitializeParams, NotifyLevel, PlaybackState, PlayerEvent, Track};
 
 use rsplayer_plugin_api::rpc::code;
-use rsplayer_plugin_api::receiver::{self, AudioEndpoint, PositionParams, StateParams, StreamHeader, paced_window_bytes};
+use rsplayer_plugin_api::receiver::{self, AudioEndpoint, PositionParams, StateParams, StreamHeader, VolumeParams, paced_window_bytes};
 use rsplayer_plugin_api::{API_VERSION, InitializeResult, Message, NotifyParams, method};
 
 /// A plugin. Every method has a default that does nothing.
@@ -62,7 +66,7 @@ pub trait Plugin {
         let _ = (event, host);
     }
 
-    /// A transport command for a receiver (play, pause, next, seek, yield).
+    /// A command for a receiver (play, pause, next, seek, volume, yield).
     /// Called on the thread that runs [`run`]: hand it to the playback
     /// thread, do not block here.
     fn on_control(&mut self, control: ControlParams, host: &Host) {
@@ -124,6 +128,12 @@ impl Host {
     /// while playing, and after a seek.
     pub fn position(&self, position_ms: u64, duration_ms: Option<u64>) -> io::Result<()> {
         self.notification(receiver::method::POSITION, &PositionParams { position_ms, duration_ms })
+    }
+
+    /// Receivers: the remote side changed the volume, in percent (0 to
+    /// 100). The player applies it while the plugin is in charge.
+    pub fn volume(&self, percent: u8) -> io::Result<()> {
+        self.notification(receiver::method::VOLUME, &VolumeParams { percent: percent.min(100) })
     }
 
     /// Receivers: opens an audio stream (and takes charge of the output).
@@ -470,6 +480,7 @@ mod tests {
                 None,
             )
             .unwrap();
+            host.volume(250).unwrap();
             let opened = host
                 .open_audio(48_000, 2, SampleFormat::F32le, Clock::Paced)
                 .and_then(|mut w| w.write_f32(&[0.5, -0.5]));
@@ -506,6 +517,7 @@ mod tests {
         let input = [
             receiver_init(address),
             Message::notification(receiver::method::CONTROL, &json!({"action": "seek", "position_ms": 7})).to_line(),
+            Message::notification(receiver::method::CONTROL, &json!({"action": "volume", "volume_percent": 30})).to_line(),
             Message::notification(receiver::method::CONTROL, &json!({"action": "shuffle"})).to_line(),
         ]
         .join("\n");
@@ -522,8 +534,12 @@ mod tests {
         let controls = controls.lock().unwrap();
         assert_eq!(controls[0].action, ControlAction::Seek);
         assert_eq!(controls[0].position_ms, Some(7));
-        assert_eq!(controls[1].action, ControlAction::Unknown);
-        assert_eq!(out.messages()[0].method.as_deref(), Some(receiver::method::NOW_PLAYING));
+        assert_eq!((controls[1].action, controls[1].volume_percent), (ControlAction::Volume, Some(30)));
+        assert_eq!(controls[2].action, ControlAction::Unknown);
+        let messages = out.messages();
+        assert_eq!(messages[0].method.as_deref(), Some(receiver::method::NOW_PLAYING));
+        assert_eq!(messages[1].method.as_deref(), Some(receiver::method::VOLUME));
+        assert_eq!(messages[1].params_as::<VolumeParams>().unwrap().percent, 100);
     }
 
     #[test]

@@ -54,6 +54,8 @@ pub trait Receivers: Send + Sync {
     fn now_playing(&self, id: &str, now: NowPlaying);
     fn set_state(&self, id: &str, state: PlaybackState);
     fn set_position(&self, id: &str, position: PositionParams);
+    /// The remote side changed the volume, `percent` 0 to 100.
+    fn set_volume(&self, id: &str, percent: u8);
     /// Opens a new stream for `id` (in charge), replacing its current one.
     fn open_stream(&self, id: &str, format: StreamFormat) -> Result<Arc<dyn AudioOut>, String>;
 }
@@ -335,6 +337,9 @@ pub(crate) mod tests {
         }
         fn set_position(&self, id: &str, position: PositionParams) {
             self.call(format!("position {id} {}", position.position_ms));
+        }
+        fn set_volume(&self, id: &str, percent: u8) {
+            self.call(format!("volume {id} {percent}"));
         }
         fn open_stream(&self, id: &str, format: StreamFormat) -> Result<Arc<dyn AudioOut>, String> {
             self.call(format!("open {id} {} {}", format.rate, format.channels));

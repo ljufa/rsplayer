@@ -18,6 +18,7 @@ use crate::{hooks::ws_send, page::dir_picker::DirPicker, state::AppState, ws_sys
 
 const API_SETTINGS_PATH: &str = "/api/settings";
 
+mod plugins;
 mod subsonic;
 
 // ─── Local state helpers ──────────────────────────────────────────────────────
@@ -930,6 +931,11 @@ pub fn SettingsPage() -> Element {
                 content: rsx! {
                     crate::page::settings_scrobble::ScrobbleSection { settings, ws, saving }
                 },
+            }
+
+            // ── Plugins (not Android or the demo: no plugins run there) ───────
+            if settings.read().install_method != api_models::settings::InstallMethod::Android && !settings.read().demo_mode {
+                plugins::PluginsSection { settings, on_save: move |()| auto_save_restart() }
             }
 
             // ── DSP section ───────────────────────────────────────────────────

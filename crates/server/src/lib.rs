@@ -177,6 +177,8 @@ async fn run(
         let _ = out.send(player_commands_tx.clone());
     }
 
+    // Before the HTTP server, which lists them on the settings page.
+    let plugins = start_plugins(config, &state_changes_tx, &external_inputs, &audio_service, &system_commands_tx);
     let (http_server_future, https_server_future, websocket_future) =
         server::start(
             state_changes_tx.subscribe(),
@@ -191,10 +193,9 @@ async fn run(
                 queue_service: queue_service.clone(),
             },
             play_statistics_repository,
+            plugins.as_ref().map(plugin_host::PluginHost::status_handle),
         );
     info!("HTTP servers started.");
-
-    let plugins = start_plugins(config, &state_changes_tx, &external_inputs);
 
     if let Some(service) = usb_service.clone() {
         usb::spawn_receiver_thread(
@@ -359,6 +360,8 @@ fn start_plugins(
     config: &ArcConfiguration,
     changes_tx: &tokio::sync::broadcast::Sender<api_models::state::StateChangeEvent>,
     external_inputs: &Arc<playback::rsp::external_input::ExternalInputs>,
+    audio_service: &hardware::audio_device::audio_service::ArcAudioInterfaceSvc,
+    system_commands_tx: &mpsc::Sender<api_models::common::SystemCommand>,
 ) -> Option<plugin_host::PluginHost> {
     if cfg!(target_os = "android") || std::env::var("DEMO_MODE").is_ok() {
         return None;
@@ -370,14 +373,35 @@ fn start_plugins(
             return None;
         }
     };
+    let mut settings = config.get_settings();
+    if plugins_off_by_env() {
+        info!("Plugins are off: {PLUGINS_ENV}=off");
+        settings.plugin_settings.enabled = false;
+    } else if !settings.plugin_settings.enabled {
+        info!("Plugins are off in the settings");
+    }
+    // Receivers share the player's volume, when it has a volume control.
+    let volume = (settings.volume_ctrl_settings.ctrl_device != api_models::common::VolumeCrtlType::Off).then(|| {
+        let (sync, requested) = plugin_receivers::VolumeSync::new(audio_service.get_volume(), system_commands_tx.clone());
+        tokio::spawn(plugin_receivers::run_volume_sync(
+            sync.clone(),
+            external_inputs.clone(),
+            changes_tx.subscribe(),
+            requested,
+        ));
+        sync
+    });
     let host = plugin_host::PluginHost::start(
         &plugin_host::HostConfig {
-            plugins_dir: data_dir.join("plugins"),
+            plugins_dirs: plugins_dirs(&data_dir),
             data_dir: data_dir.join("plugin_data"),
             host_version: env!("CARGO_PKG_VERSION").to_string(),
-            settings: config.get_settings().plugin_settings,
+            settings: settings.plugin_settings,
             timing: plugin_host::Timing::default(),
-            receivers: Some(Arc::new(plugin_receivers::PluginReceivers(external_inputs.clone()))),
+            receivers: Some(Arc::new(plugin_receivers::PluginReceivers {
+                inputs: external_inputs.clone(),
+                volume,
+            })),
         },
         changes_tx,
     );
@@ -386,6 +410,26 @@ fn start_plugins(
         info!("{count} plugin(s) found.");
     }
     Some(host)
+}
+
+const PLUGINS_ENV: &str = "RSPLAYER_PLUGINS";
+
+/// `RSPLAYER_PLUGINS=off` (or `0`, `false`) keeps every plugin from
+/// starting, whatever the settings say: for troubleshooting, set in
+/// `/opt/rsplayer/env` for the service.
+pub(crate) fn plugins_off_by_env() -> bool {
+    std::env::var(PLUGINS_ENV).is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "no"))
+}
+
+/// Where plugins are installed: the data directory's `plugins/` (by hand),
+/// then on Linux the system directory that plugin packages (deb, rpm)
+/// install into. A plugin in the data directory hides the packaged one.
+fn plugins_dirs(data_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut dirs = vec![data_dir.join("plugins")];
+    if cfg!(target_os = "linux") {
+        dirs.push(std::path::PathBuf::from("/usr/lib/rsplayer/plugins"));
+    }
+    dirs
 }
 
 fn persist_db_on_shutdown(db: &fjall::Database) {

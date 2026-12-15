@@ -6,8 +6,9 @@
 //! - **Control**, on the plugin's stdin and stdout like everything else.
 //!   The plugin tells `RSPlayer` what it plays with notifications
 //!   ([`method::ACTIVATE`], [`method::NOW_PLAYING`], [`method::STATE`],
-//!   [`method::POSITION`], [`method::RELEASE`]); `RSPlayer` sends it
-//!   [`method::CONTROL`] (play, pause, next, previous, seek, yield).
+//!   [`method::POSITION`], [`method::VOLUME`], [`method::RELEASE`]);
+//!   `RSPlayer` sends it [`method::CONTROL`] (play, pause, next, previous,
+//!   seek, volume, yield).
 //! - **Audio**, a TCP connection to the loopback address in
 //!   [`InitializeParams::audio`](crate::InitializeParams::audio). The plugin
 //!   connects, writes one [`StreamHeader`] as a JSON line, reads one line
@@ -52,6 +53,9 @@ pub mod method {
     pub const STATE: &str = "receiver.state";
     /// Plugin to host, notification, [`super::PositionParams`].
     pub const POSITION: &str = "receiver.position";
+    /// Plugin to host, notification, [`super::VolumeParams`]: the remote
+    /// side changed the volume. Applied only while the plugin is in charge.
+    pub const VOLUME: &str = "receiver.volume";
     /// Host to plugin, notification, [`super::ControlParams`].
     pub const CONTROL: &str = "receiver.control";
 }
@@ -140,12 +144,33 @@ pub struct PositionParams {
     pub duration_ms: Option<u64>,
 }
 
+/// A volume level in percent, 0 to 100, of the player's volume range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeParams {
+    pub percent: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlParams {
     pub action: ControlAction,
     /// For [`ControlAction::Seek`]: the position to go to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position_ms: Option<u64>,
+    /// For [`ControlAction::Volume`]: the new level in percent, 0 to 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_percent: Option<u8>,
+}
+
+impl ControlParams {
+    /// An action without arguments.
+    #[must_use]
+    pub const fn new(action: ControlAction) -> Self {
+        Self {
+            action,
+            position_ms: None,
+            volume_percent: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +181,10 @@ pub enum ControlAction {
     Next,
     Prev,
     Seek,
+    /// The player's volume changed (sent when the plugin takes charge too):
+    /// show it on the remote side. Do not scale the audio, the player
+    /// already applies its volume.
+    Volume,
     /// `RSPlayer` took the output for something else: stop playing. The
     /// plugin is no longer in charge; it takes charge again by opening a
     /// stream (when its remote side plays again).
@@ -186,8 +215,15 @@ mod tests {
         let seek = ControlParams {
             action: ControlAction::Seek,
             position_ms: Some(1500),
+            volume_percent: None,
         };
         assert_eq!(serde_json::to_value(&seek).unwrap(), json!({"action": "seek", "position_ms": 1500}));
+        let volume = ControlParams {
+            volume_percent: Some(40),
+            ..ControlParams::new(ControlAction::Volume)
+        };
+        assert_eq!(serde_json::to_value(&volume).unwrap(), json!({"action": "volume", "volume_percent": 40}));
+        assert_eq!(serde_json::to_value(VolumeParams { percent: 7 }).unwrap(), json!({"percent": 7}));
         let future: ControlParams = serde_json::from_value(json!({"action": "shuffle", "on": true})).unwrap();
         assert_eq!(future.action, ControlAction::Unknown);
     }
