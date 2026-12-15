@@ -18,6 +18,7 @@ use crate::{hooks::ws_send, page::dir_picker::DirPicker, state::AppState, ws_sys
 
 const API_SETTINGS_PATH: &str = "/api/settings";
 
+mod bluetooth;
 mod plugins;
 mod subsonic;
 
@@ -343,6 +344,11 @@ pub fn SettingsPage() -> Element {
             // ── Subsonic API (not Android: the server refuses it there) ──────
             if settings.read().install_method != api_models::settings::InstallMethod::Android {
                 subsonic::SubsonicSection { settings, on_save: move |()| auto_save() }
+            }
+
+            // ── Bluetooth input (servers built with it, on Linux) ────────────
+            if settings.read().bluetooth_available {
+                bluetooth::BluetoothSection { settings, on_save_restart: move |()| auto_save_restart() }
             }
 
             // ── Playback section ─────────────────────────────────────────────

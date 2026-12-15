@@ -106,6 +106,8 @@ pub struct AppState {
     pub sleep_timer: Signal<SleepTimerState>,
     /// Scrobbling connection state (Last.fm user, pending connect, queued scrobbles).
     pub scrobble_status: Signal<api_models::scrobble::ScrobbleStatus>,
+    /// Bluetooth input state. `None` while Bluetooth input is off.
+    pub bluetooth: Signal<Option<api_models::state::BluetoothState>>,
 }
 
 impl AppState {
@@ -169,6 +171,7 @@ impl AppState {
             podcast_busy: Signal::new(false),
             sleep_timer: Signal::new(SleepTimerState::Off),
             scrobble_status: Signal::new(api_models::scrobble::ScrobbleStatus::default()),
+            bluetooth: Signal::new(None),
         }
     }
 
@@ -368,6 +371,9 @@ impl AppState {
             }
             StateChangeEvent::ScrobbleStatusEvent(status) => {
                 *self.scrobble_status.write() = status;
+            }
+            StateChangeEvent::BluetoothStateEvent(bt) => {
+                self.bluetooth.set(Some(bt));
             }
             _ => {}
         }
