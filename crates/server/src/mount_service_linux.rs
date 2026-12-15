@@ -225,7 +225,7 @@ impl MountService {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| format!("Failed to run pkexec: {e}"))?;
+            .map_err(Self::pkexec_spawn_error)?;
 
         // Options carry the SMB password — passed on stdin so they never
         // appear in the process list.
@@ -248,8 +248,22 @@ impl MountService {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .output()
-            .map_err(|e| format!("Failed to run pkexec: {e}"))?;
+            .map_err(Self::pkexec_spawn_error)?;
         Self::helper_result(&output, "Unmount")
+    }
+
+    /// Minimal installs (e.g. Raspberry Pi OS Lite on Debian 13, where
+    /// `pkexec` became its own package) may lack `pkexec`; say what to install
+    /// instead of a bare "No such file or directory".
+    fn pkexec_spawn_error(e: std::io::Error) -> String {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "pkexec is not installed, but RSPlayer Desktop needs it to mount network shares. Install it \
+             (Debian, Ubuntu, Raspberry Pi OS: `sudo apt install pkexec`; Fedora: `sudo dnf install polkit`; \
+             Arch: `sudo pacman -S polkit`) or mount the share via /etc/fstab."
+                .to_string()
+        } else {
+            format!("Failed to run pkexec: {e}")
+        }
     }
 
     fn helper_result(output: &std::process::Output, action: &str) -> Result<(), String> {

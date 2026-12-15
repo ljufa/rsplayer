@@ -19,6 +19,7 @@
     },
     "linux": {
       "deb": {
+        "depends": ["pkexec | policykit-1"],
         "recommends": ["libayatana-appindicator3-1"],
         "desktopTemplate": "../../PKGS/desktop/rsplayer-desktop.desktop.template",
         "files": {
@@ -27,6 +28,7 @@
         }
       },
       "rpm": {
+        "depends": ["/usr/bin/pkexec"],
         "recommends": ["libayatana-appindicator-gtk3"],
         "desktopTemplate": "../../PKGS/desktop/rsplayer-desktop.desktop.template",
         "files": {

@@ -130,7 +130,7 @@ The Network Mounts section (collapsible) lets you mount remote SMB/CIFS or NFS s
 
 ?> Network mount management is available only on Linux builds. On non-Linux builds the Network Mounts UI is hidden.
 
-?> **Desktop app:** the desktop deb/rpm/arch packages ship a small privileged helper (`rsplayer-mount-helper`) so mounting works from the unprivileged desktop app. Authorization is handled by polkit — users with an active local session are authorized automatically, no password prompt. The Flatpak and Snap desktop builds are sandboxed and cannot manage mounts; mount shares via the system (e.g. `/etc/fstab`) instead and they will appear under Detected Network Mounts.
+?> **Desktop app:** the desktop deb/rpm/arch packages ship a small privileged helper (`rsplayer-mount-helper`) so mounting works from the unprivileged desktop app, and depend on `pkexec` to run it. Authorization is handled by polkit: users with an active local session are authorized automatically, no password prompt, so no polkit authentication agent is needed (minimal window managers such as openbox work too). If you installed the package without its dependencies and mounting fails with "pkexec is not installed", install `pkexec` (Debian, Ubuntu, Raspberry Pi OS) or `polkit` (Fedora, Arch). The Flatpak and Snap desktop builds are sandboxed and cannot manage mounts; mount shares via the system (e.g. `/etc/fstab`) instead and they will appear under Detected Network Mounts.
 
 ## Multiroom
 
