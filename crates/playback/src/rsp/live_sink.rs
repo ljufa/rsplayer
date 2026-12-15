@@ -123,6 +123,9 @@ struct Shared {
     /// Bumped by every reset, so a paced `push` waiting for room gives up.
     generation: AtomicU64,
     buffered_ms: AtomicU64,
+    /// Average of `buffered_ms` over the last one-second window while
+    /// playing (realtime streams), 0 while unknown.
+    average_ms: AtomicU64,
     correction_ppm: AtomicI64,
     underruns: AtomicU64,
     dropped_samples: AtomicU64,
@@ -264,6 +267,16 @@ impl LiveSink {
         }
     }
 
+    /// How long audio pushed now takes until it is heard: queue, ring and
+    /// device buffer, averaged over a second of playback. Realtime streams
+    /// only, `None` for paced ones and until a stream has played for a
+    /// second. For senders that delay their video to match (Bluetooth delay
+    /// reporting).
+    pub fn latency(&self) -> Option<Duration> {
+        let ms = self.shared.average_ms.load(Ordering::Relaxed);
+        (self.mode == ClockMode::Realtime && ms > 0).then(|| Duration::from_millis(ms))
+    }
+
     fn samples_for_ms(&self, ms: u64) -> usize {
         samples_for_ms(ms, self.rate, self.channels)
     }
@@ -394,6 +407,8 @@ impl Drift {
         let Some((average, seconds)) = self.window.add(now, level_ms as f64) else {
             return;
         };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        shared.average_ms.store(average.round().max(1.0) as u64, Ordering::Relaxed);
         let ratio = self.controller.update(average, seconds);
         log::trace!(
             "drift: level {average:.1} ms (filtered {:.1}, target {:.0}), ratio {ratio:.6}",
@@ -530,6 +545,7 @@ impl Worker {
                 // Ran dry: start over once enough is queued again.
                 debug!("{}: ran dry, priming again", self.cfg.name);
                 self.primed = false;
+                self.shared.average_ms.store(0, Ordering::Relaxed);
                 self.starved = true;
             } else {
                 self.wait(Duration::from_millis(2));
@@ -670,6 +686,7 @@ impl Worker {
         }
         self.shared.correction_ppm.store(0, Ordering::Relaxed);
         self.shared.buffered_ms.store(0, Ordering::Relaxed);
+        self.shared.average_ms.store(0, Ordering::Relaxed);
     }
 
     /// Wait for audio (or a reset or stop), at most `timeout`.
