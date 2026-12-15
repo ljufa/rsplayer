@@ -292,8 +292,8 @@ fn App() -> Element {
         });
     }
 
-    // Fetch Last.fm album art when the song has no local image. Only while "Album art background and cover download"
-    // is on: that toggle is the opt-in for the Last.fm lookup (off by default on
+    // Fetch online album art (MusicBrainz + Cover Art Archive) when the song has no local image. Only while "Album art background and cover download"
+    // is on: that toggle is the opt-in for the online lookup (off by default on
     // Android). Local artwork is shown either way.
     // Uses use_context (same pattern as child components) to get a stable signal reference.
     let app_state_ctx = use_context::<AppState>();

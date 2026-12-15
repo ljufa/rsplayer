@@ -69,11 +69,11 @@ pub struct AppState {
     pub visualizer_type: Signal<VisualizerType>,
     /// Whether browser-based playback mode is active (audio streamed via HTTP, not ALSA).
     pub local_browser_playback: Signal<bool>,
-    /// Resolved album art URL for the current song (local /artwork/ or Last.fm).
+    /// Resolved album art URL for the current song (local /artwork/ or Cover Art Archive).
     pub album_image: Signal<Option<String>>,
     /// Whether to show the album art as a background image, and to look up missing covers
-    /// on Last.fm (`ui_preferences.show_bg_image`). Starts off until the settings arrive, so
-    /// no Last.fm request is made before the stored choice is known.
+    /// online (`ui_preferences.show_bg_image`). Starts off until the settings arrive, so
+    /// no online request is made before the stored choice is known.
     pub show_bg_image: Signal<bool>,
     /// Lazily fetched albums by genre name (keyed by genre string).
     pub lazy_genre_albums: Signal<HashMap<String, Vec<Album>>>,
@@ -201,7 +201,7 @@ impl AppState {
                 *self.player_info.write() = Some(pi);
             }
             StateChangeEvent::CurrentSongEvent(song) => {
-                // Resolve local album art synchronously; Last.fm is handled async in App.
+                // Resolve local album art synchronously; online art is handled async in App.
                 let local = song
                     .image_id
                     .as_ref()

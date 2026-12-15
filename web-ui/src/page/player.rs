@@ -23,33 +23,130 @@ use crate::{
     ws_system, CurrentPath, UiState,
 };
 
-// ─── Last.fm album art types ─────────────────────────────────────────────────
+// ─── Online album art (MusicBrainz + Cover Art Archive) ─────────────────────
 
 #[derive(Debug, Deserialize)]
-struct LastFmAlbumInfo {
-    album: LastFmAlbum,
+struct MbReleaseGroupSearch {
+    #[serde(rename = "release-groups", default)]
+    release_groups: Vec<MbReleaseGroup>,
 }
 
 #[derive(Debug, Deserialize)]
-struct LastFmAlbum {
-    image: Vec<LastFmImage>,
+struct MbRecordingSearch {
+    #[serde(default)]
+    recordings: Vec<MbRecording>,
 }
 
 #[derive(Debug, Deserialize)]
-struct LastFmTrackInfo {
-    track: LastFmTrack,
+struct MbRecording {
+    #[serde(default)]
+    releases: Vec<MbRelease>,
 }
 
 #[derive(Debug, Deserialize)]
-struct LastFmTrack {
-    album: Option<LastFmAlbum>,
+struct MbRelease {
+    #[serde(rename = "release-group")]
+    release_group: Option<MbReleaseGroup>,
 }
 
 #[derive(Debug, Deserialize)]
-struct LastFmImage {
-    size: String,
-    #[serde(rename = "#text")]
-    text: String,
+struct MbReleaseGroup {
+    id: String,
+    #[serde(rename = "secondary-types", default)]
+    secondary_types: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CaaListing {
+    #[serde(default)]
+    images: Vec<CaaImage>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CaaImage {
+    #[serde(default)]
+    front: bool,
+    image: String,
+    #[serde(default)]
+    thumbnails: std::collections::HashMap<String, String>,
+}
+
+/// Release groups whose cover art is tried, at most. Each one is a Cover Art
+/// Archive request; the `MusicBrainz` search itself is a single request.
+const MAX_COVER_CANDIDATES: usize = 3;
+
+/// Quotes `s` as a Lucene phrase for a `MusicBrainz` search query.
+fn mb_phrase(s: &str) -> String {
+    format!("\"{}\"", s.trim().replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// The first credited artist: "A & B", "A feat. B", "A, B" all give "A".
+fn primary_artist(artist: &str) -> &str {
+    let lower = artist.to_lowercase();
+    let cut = [" & ", " feat. ", " feat ", " ft. ", " featuring ", ", ", " x ", " vs. ", " vs ", " and ", "; ", " / "]
+        .iter()
+        .filter_map(|sep| lower.find(sep))
+        .min()
+        .unwrap_or(artist.len());
+    // `cut` is a byte offset into `lower`; it equals the offset in `artist`
+    // as long as lowercasing kept the byte length, which holds for ASCII.
+    artist.get(..cut).map_or(artist, str::trim)
+}
+
+/// The title without a trailing "(... Mix)" / "[Live]" style suffix, which
+/// radio stations add in many spellings.
+fn base_title(title: &str) -> &str {
+    let t = title.trim();
+    let cut = [" (", " ["].iter().filter_map(|sep| t.find(sep)).min().unwrap_or(t.len());
+    t[..cut].trim_end_matches(['-', ' '])
+}
+
+async fn mb_search<T: for<'de> Deserialize<'de>>(entity: &str, query: &str) -> Option<T> {
+    let url = format!(
+        "https://musicbrainz.org/ws/2/{entity}/?fmt=json&limit=5&query={}",
+        js_sys::encode_uri_component(query)
+    );
+    let resp = Request::get(&url).send().await.ok()?;
+    if !resp.ok() {
+        return None;
+    }
+    resp.json().await.ok()
+}
+
+/// Release groups for a track: compilations last, as they rarely have art and
+/// are the least specific match.
+fn ordered_candidates(groups: impl Iterator<Item = MbReleaseGroup>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut groups: Vec<MbReleaseGroup> = groups.filter(|g| seen.insert(g.id.clone())).collect();
+    groups.sort_by_key(|g| g.secondary_types.iter().any(|t| t == "Compilation"));
+    groups.into_iter().take(MAX_COVER_CANDIDATES).map(|g| g.id).collect()
+}
+
+/// Front cover of the first release group that has one in the Cover Art Archive.
+async fn caa_front_cover(release_group_ids: &[String]) -> Option<String> {
+    for id in release_group_ids {
+        let Ok(resp) = Request::get(&format!("https://coverartarchive.org/release-group/{id}")).send().await else {
+            continue;
+        };
+        if !resp.ok() {
+            continue; // 404: no art for this release group
+        }
+        let Ok(listing) = resp.json::<CaaListing>().await else {
+            continue;
+        };
+        let Some(front) = listing.images.into_iter().find(|i| i.front) else {
+            continue;
+        };
+        let url = front
+            .thumbnails
+            .get("500")
+            .or_else(|| front.thumbnails.get("large"))
+            .cloned()
+            .unwrap_or(front.image);
+        // The archive hands out http:// links; the UI may be served over https.
+        return Some(url.replacen("http://", "https://", 1));
+    }
+    None
 }
 
 // ─── Album art helper ────────────────────────────────────────────────────────
@@ -66,33 +163,26 @@ pub async fn fetch_album_cover(song: &Song, is_radio: bool) -> Option<String> {
             return Some(url.clone());
         }
     }
-    let artist = song.artist.as_deref()?;
-    if is_radio || song.file.starts_with("http://") || song.file.starts_with("https://") {
-        // Radio: `album` holds the station description, so look the track up instead.
-        let title = song.title.as_deref()?;
-        let url = format!(
-            "https://ws.audioscrobbler.com/2.0/?api_key=3b3df6c5dd3ad07222adc8dd3ccd8cdc&format=json&method=track.getinfo&autocorrect=1&track={}&artist={}",
-            js_sys::encode_uri_component(title),
-            js_sys::encode_uri_component(artist),
-        );
-        let resp = Request::get(&url).send().await.ok()?;
-        let info: LastFmTrackInfo = resp.json().await.ok()?;
-        // track.getinfo has no "mega" size; the last image is the largest.
-        return info.track.album?.image.into_iter().rev().find(|i| !i.text.is_empty()).map(|i| i.text);
+    let artist = primary_artist(song.artist.as_deref()?);
+    if artist.is_empty() {
+        return None;
     }
-    let album = song.album.as_deref()?;
-    let url = format!(
-        "https://ws.audioscrobbler.com/2.0/?api_key=3b3df6c5dd3ad07222adc8dd3ccd8cdc&format=json&method=album.getinfo&album={}&artist={}",
-        js_sys::encode_uri_component(album),
-        js_sys::encode_uri_component(artist),
-    );
-    let resp = Request::get(&url).send().await.ok()?;
-    let info: LastFmAlbumInfo = resp.json().await.ok()?;
-    info.album
-        .image
-        .into_iter()
-        .find(|i| i.size == "mega" && !i.text.is_empty())
-        .map(|i| i.text)
+    let candidates = if is_radio || song.file.starts_with("http://") || song.file.starts_with("https://") {
+        // Radio: `album` holds the station description, so look the track up instead.
+        let title = base_title(song.title.as_deref()?);
+        if title.is_empty() {
+            return None;
+        }
+        let query = format!("recording:{} AND artist:{}", mb_phrase(title), mb_phrase(artist));
+        let found: MbRecordingSearch = mb_search("recording", &query).await?;
+        ordered_candidates(found.recordings.into_iter().flat_map(|r| r.releases).filter_map(|r| r.release_group))
+    } else {
+        let album = song.album.as_deref().map(str::trim).filter(|a| !a.is_empty())?;
+        let query = format!("releasegroup:{} AND artist:{}", mb_phrase(album), mb_phrase(artist));
+        let found: MbReleaseGroupSearch = mb_search("release-group", &query).await?;
+        ordered_candidates(found.release_groups.into_iter())
+    };
+    caa_front_cover(&candidates).await
 }
 
 async fn fetch_lyrics(song: &Song) -> Option<LrcLibResponse> {
