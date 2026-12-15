@@ -71,6 +71,10 @@ pub struct AppState {
     pub local_browser_playback: Signal<bool>,
     /// Resolved album art URL for the current song (local /artwork/ or Cover Art Archive).
     pub album_image: Signal<Option<String>>,
+    /// While a radio station plays: its logo, or else the first image its stream
+    /// sent. Shown for tracks that carry no image of their own, and kept when
+    /// the online lookup finds nothing.
+    pub stream_image: Signal<Option<String>>,
     /// Whether to show the album art as a background image, and to look up missing covers
     /// online (`ui_preferences.show_bg_image`). Starts off until the settings arrive, so
     /// no online request is made before the stored choice is known.
@@ -150,6 +154,7 @@ impl AppState {
             visualizer_type: Signal::new(VisualizerType::Lissajous),
             local_browser_playback: Signal::new(false),
             album_image: Signal::new(None),
+            stream_image: Signal::new(None),
             lazy_genre_albums: Signal::new(HashMap::new()),
             lazy_decade_albums: Signal::new(HashMap::new()),
             audio_seeking: Signal::new(false),
@@ -202,12 +207,12 @@ impl AppState {
             }
             StateChangeEvent::CurrentSongEvent(song) => {
                 // Resolve local album art synchronously; online art is handled async in App.
-                let local = song
-                    .image_id
-                    .as_ref()
-                    .map(|id| format!("/artwork/{id}"))
-                    .or_else(|| song.image_url.clone().filter(|u| !u.trim().is_empty()));
-                *self.album_image.write() = local;
+                let own = song_own_image(&song);
+                if self.playback_source.peek().is_radio() && self.stream_image.peek().is_none() && own.is_some() {
+                    self.stream_image.set(own.clone());
+                }
+                let fallback = if self.playback_source.peek().is_radio() { self.stream_image.peek().clone() } else { None };
+                *self.album_image.write() = own.or(fallback);
                 *self.current_song.write() = Some(song);
             }
             StateChangeEvent::SongTimeEvent(st) => {
@@ -269,6 +274,25 @@ impl AppState {
                 *self.favorite_radio_station_records.write() = stations;
             }
             StateChangeEvent::PlaybackSourceEvent(source) => {
+                // The source is re-sent on every player info query; only a
+                // change of station (or leaving radio) resets the stream image.
+                let changed = match (&*self.playback_source.peek(), &source) {
+                    (PlaybackSource::Radio(old), PlaybackSource::Radio(new)) => old.url != new.url,
+                    (old, new) => old != new,
+                };
+                if changed {
+                    let logo = match &source {
+                        PlaybackSource::Radio(station) => station.image_url.clone().filter(|u| !u.trim().is_empty()),
+                        _ => None,
+                    };
+                    self.stream_image.set(logo.clone());
+                    // The song event may have come first: show the logo now
+                    // unless the song has its own image.
+                    let song_has_own = self.current_song.peek().as_ref().is_some_and(|s| song_own_image(s).is_some());
+                    if logo.is_some() && !song_has_own {
+                        self.album_image.set(logo);
+                    }
+                }
                 *self.playback_source.write() = source;
             }
             StateChangeEvent::CustomRadioStationsEvent(stations) => {
@@ -352,4 +376,13 @@ impl AppState {
 
 fn page_hidden() -> bool {
     web_sys::window().and_then(|w| w.document()).is_some_and(|d| d.hidden())
+}
+
+/// The image a song brings itself: local artwork or one sent with it (radio
+/// track art, a receiver plugin's cover). `None` means it is worth looking up online.
+pub fn song_own_image(song: &Song) -> Option<String> {
+    song.image_id
+        .as_ref()
+        .map(|id| format!("/artwork/{id}"))
+        .or_else(|| song.image_url.clone().filter(|u| !u.trim().is_empty()))
 }
