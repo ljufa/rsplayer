@@ -1,6 +1,8 @@
 # Plugins Architecture (Design)
 
-> **Status:** implemented: the plugin protocol, a Rust SDK, and the host that finds, starts and supervises plugins, with the event listener and receiver capabilities (a test-tone receiver in `rsplayer_plugins` exercises the latter). Catalog providers are design only and may change.
+> **Unreleased:** in development for RSPlayer 6.0.0; nothing on this page is in a released version yet. User documentation: [Plugins](plugins.md).
+>
+> **Status:** implemented: the plugin protocol, a Rust SDK, the host that finds, starts and supervises plugins (event listener and receiver capabilities), the settings page, and Linux packages for plugins. In `rsplayer_plugins`: the Spotify Connect receiver (beta), plus `event-logger` and `test-tone` as templates. Catalog providers are design only and may change.
 
 Community plugins let RSPlayer support online services and other integrations (Spotify Connect, AirPlay, Bandcamp, Internet Archive, Home Assistant, ...) without putting them in core. The motivating case is a Spotify Connect receiver.
 

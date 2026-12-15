@@ -6,6 +6,7 @@
   - [Multiroom Playback](multiroom.md)
   - [Remote Library (S3)](remote_library.md)
   - [Subsonic API](subsonic.md)
+  - [Plugins (unreleased)](plugins.md)
   - [Troubleshooting](troubleshooting.md)
 - **Development**
   - [Building from Source](build.md)

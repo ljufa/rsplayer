@@ -1,5 +1,30 @@
 # Release Notes
 
+## v6.0.0 (unreleased)
+
+> Not released yet: this section describes what is in development for the next version.
+
+### New features
+
+#### Plugins
+
+RSPlayer can now run plugins: separate programs that add services such as Spotify Connect without making them part of RSPlayer itself. A plugin that breaks when an online service changes is fixed by updating the plugin, not RSPlayer. Plugins live in their own repository, [rsplayer_plugins](https://github.com/ljufa/rsplayer_plugins).
+
+RSPlayer never downloads plugins: you install the ones you want. On Linux each plugin is a deb or rpm package (`rsplayer-plugin-<name>`) that works with the server and the desktop app; on any system you can also unpack a plugin's archive into the `plugins` folder of RSPlayer's data directory. A plugin runs with RSPlayer's permissions, so install only plugins you trust.
+
+The new Settings, Plugins section lists the installed plugins with their state (running, off, failed and why), turns each one on or off, and shows each plugin's own settings. Changes apply after a restart. "Enable plugins" turns all of them off at once; for troubleshooting, `RSPLAYER_PLUGINS=off` in RSPlayer's environment (`/opt/rsplayer/env` for the service) keeps them off whatever the settings say. Plugins do not run in the Android app. See the new [Plugins](plugins.md) page.
+
+#### Spotify Connect
+
+With the Spotify plugin, RSPlayer shows up as a speaker in the Spotify apps on your network (Spotify Premium needed). Pick it in the app and Spotify plays through RSPlayer, so your output device, DSP equalizer and volume control apply. The player shows "Playing from Spotify" with the track, artist and cover, and its buttons control Spotify: play, pause, next, previous and seek. RSPlayer's volume and the volume slider in the Spotify app follow each other.
+
+Your queue stays where it was: playing something in RSPlayer (a queue song, a radio station, Back to queue) pauses Spotify, and pressing play in the Spotify app takes over again. Spotify tracks are not scrobbled by RSPlayer (Spotify does that itself) and do not count as plays in your library. A room that follows a multiroom group does not play Spotify. The plugin is built on [librespot](https://github.com/librespot-org/librespot); the login is saved, so RSPlayer stays in the app's device list after a restart.
+
+### For plugin developers
+
+- The plugin protocol (`rsplayer_plugin_api`) and a Rust SDK (`rsplayer_plugin_sdk`) are in this repository. Plugins receive player events, or act as receivers that play audio chosen elsewhere: they report the track, state, position and volume, and send PCM over a local connection that RSPlayer plays through its normal output path. See [Plugins Architecture](plugins_architecture.md).
+- `rsplayer_plugins` has a template for each kind (`event-logger`, `test-tone`) and a script that builds archives and deb/rpm packages, also for the Raspberry Pi.
+
 ## v5.8.1 (2026-11-23)
 
 ### Fixes
