@@ -10,6 +10,16 @@ name: Publish deb/rpm repo
 # the Docker image. Can also be dispatched manually with a tag to (re-)publish
 # that release's packages.
 #
+# Plugin packages (rsplayer-plugin-*) come from releases of
+# ljufa/rsplayer_plugins, which has no access to the signing key; publish one
+# by dispatching this workflow with that repository and the plugin's tag:
+#
+#   gh workflow run pkg-repo.yml -R ljufa/rsplayer \
+#     -f repository=ljufa/rsplayer_plugins -f tag=spotify-v0.1.0
+#
+# Every run rewrites the whole Pages repo (force-push of a fresh snapshot),
+# so runs are serialized: two overlapping runs would drop each other's
+# packages.
 # Required secrets (see PKGS/pkg-repo/README.md):
 # - PKG_REPO_TOKEN: fine-grained PAT with contents read/write on
 #   ljufa/rsplayer-pkg.
@@ -24,6 +34,15 @@ on:
       tag:
         description: "Release tag whose .deb/.rpm packages to publish"
         required: true
+      repository:
+        description: "Repository the release is in (ljufa/rsplayer_plugins for plugins)"
+        required: false
+        default: ljufa/rsplayer
+
+# One publish at a time, queued rather than cancelled.
+concurrency:
+  group: pkg-repo
+  cancel-in-progress: false
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -41,8 +60,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${{ github.event.release.tag_name || inputs.tag }}"
+          repo="${{ inputs.repository || github.repository }}"
           echo "TAG=${tag}" >> "$GITHUB_ENV"
-          gh release download "$tag" -R ${{ github.repository }} \
+          gh release download "$tag" -R "$repo" \
             --pattern '*.deb' --pattern '*.rpm' --dir assets
 
       - name: Install repo tooling

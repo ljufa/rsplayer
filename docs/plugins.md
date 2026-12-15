@@ -21,7 +21,7 @@ sudo apt install ./rsplayer-plugin-spotify_0.1.0_arm64.deb     # Raspberry Pi OS
 sudo dnf install ./rsplayer-plugin-spotify-0.1.0-1.x86_64.rpm  # Fedora
 ```
 
-Restart the desktop app after installing. Removing the package removes the plugin.
+Restart the desktop app after installing. Removing the package removes the plugin. If you installed RSPlayer with `install.sh` (from RSPlayer's apt/dnf repository), plugins come from there too and update with the system: `sudo apt install rsplayer-plugin-spotify` or `sudo dnf install rsplayer-plugin-spotify`.
 
 **Archives (any system).** Unpack the plugin's archive into the `plugins` folder of RSPlayer's data directory and restart RSPlayer. The data directory is `/opt/rsplayer` for the Linux server. A plugin there takes precedence over an installed package with the same name. The Flatpak and Snap desktop apps cannot see `/usr/lib/rsplayer/plugins`, so use archives there.
 

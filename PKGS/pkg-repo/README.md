@@ -71,6 +71,25 @@ and are re-committed each time).
 `pkg-repo.yml` can also be dispatched manually with a tag to (re-)publish that
 release's packages, e.g. to seed the repo from an already-published release.
 
+### Plugin packages
+
+The `rsplayer-plugin-<id>` packages are released in `ljufa/rsplayer_plugins`
+(tag `<id>-v<version>`, built by its `release.yml`). That repository has no
+signing key, so plugins are published from here by hand:
+
+```bash
+gh workflow run pkg-repo.yml -R ljufa/rsplayer \
+  -f repository=ljufa/rsplayer_plugins -f tag=spotify-v0.1.0
+```
+
+`update-repo.sh` keeps everything already in the repo, so this adds the
+plugin next to RSPlayer, and prunes each package name separately. Only publish
+plugins once an RSPlayer release they depend on (6.0.0) is in the repo, or
+`apt install` cannot satisfy their dependency. Runs are serialized by a
+concurrency group, since each one force-pushes a full snapshot; GitHub keeps
+only the newest waiting run, so wait for one run to finish before
+dispatching the next.
+
 ### GPG signing
 
 The apt `Release` file, every rpm, and the rpm repo metadata are signed with
