@@ -21,6 +21,7 @@ pub mod command_context;
 pub mod command_handler;
 pub mod composition_root;
 mod plugin_receivers;
+pub mod volume_sync;
 pub mod directory_listing;
 pub mod metadata_commands;
 #[cfg_attr(target_os = "linux", path = "mount_service_linux.rs")]
@@ -177,8 +178,16 @@ async fn run(
         let _ = out.send(player_commands_tx.clone());
     }
 
+    // External inputs share the player's volume, when it has a volume control.
+    let volume_sync = volume_sync::start(
+        &config.get_settings(),
+        &audio_service,
+        &system_commands_tx,
+        &external_inputs,
+        &state_changes_tx,
+    );
     // Before the HTTP server, which lists them on the settings page.
-    let plugins = start_plugins(config, &state_changes_tx, &external_inputs, &audio_service, &system_commands_tx);
+    let plugins = start_plugins(config, &state_changes_tx, &external_inputs, volume_sync.clone());
     let (http_server_future, https_server_future, websocket_future) =
         server::start(
             state_changes_tx.subscribe(),
@@ -360,8 +369,7 @@ fn start_plugins(
     config: &ArcConfiguration,
     changes_tx: &tokio::sync::broadcast::Sender<api_models::state::StateChangeEvent>,
     external_inputs: &Arc<playback::rsp::external_input::ExternalInputs>,
-    audio_service: &hardware::audio_device::audio_service::ArcAudioInterfaceSvc,
-    system_commands_tx: &mpsc::Sender<api_models::common::SystemCommand>,
+    volume: Option<Arc<volume_sync::VolumeSync>>,
 ) -> Option<plugin_host::PluginHost> {
     if cfg!(target_os = "android") || std::env::var("DEMO_MODE").is_ok() {
         return None;
@@ -380,17 +388,6 @@ fn start_plugins(
     } else if !settings.plugin_settings.enabled {
         info!("Plugins are off in the settings");
     }
-    // Receivers share the player's volume, when it has a volume control.
-    let volume = (settings.volume_ctrl_settings.ctrl_device != api_models::common::VolumeCrtlType::Off).then(|| {
-        let (sync, requested) = plugin_receivers::VolumeSync::new(audio_service.get_volume(), system_commands_tx.clone());
-        tokio::spawn(plugin_receivers::run_volume_sync(
-            sync.clone(),
-            external_inputs.clone(),
-            changes_tx.subscribe(),
-            requested,
-        ));
-        sync
-    });
     let host = plugin_host::PluginHost::start(
         &plugin_host::HostConfig {
             plugins_dirs: plugins_dirs(&data_dir),
