@@ -7020,6 +7020,7 @@ dependencies = [
  "axum",
  "axum-server",
  "base64 0.23.1",
+ "bluetooth",
  "cfg-if",
  "chrono",
  "config",

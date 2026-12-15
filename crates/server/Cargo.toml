@@ -129,6 +129,12 @@ nfs-utils = "*"
 default = ["alsa"]
 alsa = ["hardware/alsa"]
 lirc = ["hardware/lirc"]
+# Bluetooth input (A2DP sink) through BlueZ. Linux only, a no-op elsewhere.
+# Off by default: only the Linux server release builds turn it on
+# (`build_release` in Makefile.toml, for the deb, rpm and Arch packages and
+# the raw binary). aptX / aptX HD load the system's libfreeaptx at runtime, so there is no
+# build-time dependency. Without the library they are not offered.
+bluetooth = ["dep:bluetooth", "bluetooth/aptx"]
 # ASIO output on Windows (see docs/build.md). Enabled for Windows release builds.
 asio = ["playback/asio", "cpal/asio"]
 
@@ -175,6 +181,7 @@ rand = "0.10"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0.32", features = ["mount", "user"] }
+bluetooth = { path = "../bluetooth", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

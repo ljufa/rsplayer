@@ -35,6 +35,7 @@ use playback::rsp::tee::{SyncTee, TeeEvent};
 use podcast::PodcastService;
 use scrobble::ScrobbleService;
 
+use crate::bluetooth_input;
 use crate::source_navigator::AppSourceNavigator;
 
 pub struct ChannelPair<T> {
@@ -81,6 +82,9 @@ pub struct AppContainer {
     pub multiroom_follower_active: Arc<AtomicBool>,
     /// Audio-side multiroom plumbing — `Some` when multiroom is enabled.
     pub multiroom: Option<MultiroomParts>,
+    /// Starts the Bluetooth service, `Some` when Bluetooth input is enabled
+    /// and this build supports it.
+    pub bluetooth_runner: Option<bluetooth_input::Runner>,
 }
 
 /// Lets the player start podcast episodes where the listener left off.
@@ -214,6 +218,11 @@ pub fn build_app_container(config: &ArcConfiguration, shared_db: &Arc<fjall::Dat
         info!("Scrobble service started.");
     }
 
+    let bluetooth_runner = bluetooth_input::prepare(&settings.bluetooth_settings, || bluetooth_input::ServerParts {
+        external_inputs: external_inputs.clone(),
+        changes_tx: state_changes_tx.clone(),
+    });
+
     let multiroom = match (sync_tee, sync_tee_rx) {
         (Some(tee), Some(tee_rx)) => Some(MultiroomParts {
             tee_rx,
@@ -255,6 +264,7 @@ pub fn build_app_container(config: &ArcConfiguration, shared_db: &Arc<fjall::Dat
         multiroom_commands,
         multiroom_follower_active,
         multiroom,
+        bluetooth_runner,
     }))
 }
 

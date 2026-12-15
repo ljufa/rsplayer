@@ -140,7 +140,8 @@ script = [
     "# Clean native build-scripts that may have been cached by rust-cache",
     "# from a different glibc environment than the cross containers",
     "cargo clean --target ${TARGET}",
-    "cross build --target ${TARGET} --release --package rsplayer --bin rsplayer",
+    "# Bluetooth input only in the Linux server builds (deb, rpm, Arch, raw binary)",
+    "cross build --target ${TARGET} --release --package rsplayer --bin rsplayer --features bluetooth",
 ]
 
 [tasks.build_release.env]
@@ -531,7 +532,8 @@ CROSS_CONTAINER_OPTS = "-e LD_LIBRARY_PATH=${RUST_SYSROOT_LIB} -v ${RUST_SYSROOT
 [tasks.build_release_3]
 description = "Cross-build release for target .3 (arm)"
 script = [
-    "cross build --target ${TARGET} --release --package rsplayer --bin rsplayer",
+    "# Bluetooth input only in the Linux server builds (deb, rpm, Arch, raw binary)",
+    "cross build --target ${TARGET} --release --package rsplayer --bin rsplayer --features bluetooth",
 ]
 
 [tasks.copy_remote_3.env]
@@ -556,7 +558,8 @@ CROSS_CONTAINER_OPTS = "-e LD_LIBRARY_PATH=${RUST_SYSROOT_LIB} -v ${RUST_SYSROOT
 [tasks.build_release_4]
 description = "Cross-build release for target .4 (aarch64)"
 script = [
-    "cross build --target ${TARGET} --release --package rsplayer --bin rsplayer",
+    "# Bluetooth input only in the Linux server builds (deb, rpm, Arch, raw binary)",
+    "cross build --target ${TARGET} --release --package rsplayer --bin rsplayer --features bluetooth",
 ]
 
 [tasks.copy_remote_4.env]

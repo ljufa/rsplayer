@@ -16,6 +16,7 @@
 //! aborted — so a "Restart `RSPlayer`" must restart the whole process.
 
 extern crate log;
+pub mod bluetooth_input;
 pub mod browse_api;
 pub mod command_context;
 pub mod command_handler;
@@ -167,6 +168,7 @@ async fn run(
         multiroom_commands,
         multiroom_follower_active,
         multiroom,
+        bluetooth_runner,
         ..
     } = *container;
 
@@ -242,6 +244,10 @@ async fn run(
             std::future::pending::<()>().await;
         }
     };
+
+    // Runs for the server's lifetime and is stopped below. It ends early
+    // only if the service fails to start, which is logged and notified there.
+    let bluetooth = bluetooth_runner.map(bluetooth_input::Runner::spawn);
 
     let multiroom_settings = config.get_settings().multiroom_settings;
     let sync_service_future = {
@@ -359,6 +365,11 @@ async fn run(
 
     if let Some(plugins) = plugins {
         plugins.stop().await;
+    }
+
+    // Unregister from BlueZ and give the adapter its pairing settings back.
+    if let Some(bluetooth) = bluetooth {
+        bluetooth.stop().await;
     }
 }
 
