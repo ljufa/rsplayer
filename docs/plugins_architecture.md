@@ -1,6 +1,6 @@
 # Plugins Architecture (Design)
 
-> **Unreleased:** in development for RSPlayer 6.0.0; nothing on this page is in a released version yet. User documentation: [Plugins](plugins.md).
+> Plugins are part of RSPlayer since 6.0.0. User documentation: [Plugins](plugins.md).
 >
 > **Status:** implemented: the plugin protocol, a Rust SDK, the host that finds, starts and supervises plugins (event listener and receiver capabilities), the settings page, and Linux packages for plugins. In `rsplayer_plugins`: the Spotify Connect receiver (beta), plus `event-logger` and `test-tone` as templates. Catalog providers are design only and may change.
 

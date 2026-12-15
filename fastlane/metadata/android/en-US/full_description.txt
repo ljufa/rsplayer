@@ -17,7 +17,7 @@ Online services, all contacted directly from the device:
 <ul>
 <li>radio-browser.info: station search and discovery on the Radio page</li>
 <li>lrclib.net: lyrics, when you open the lyrics view</li>
-<li>Last.fm: cover art for songs without their own, only when "Album art background and cover download" is turned on in Settings, Appearance (off by default)</li>
+<li>MusicBrainz and Cover Art Archive: cover art for songs without their own, only when "Album art background and cover download" is turned on in Settings, Appearance (off by default)</li>
 <li>Apple Podcasts (iTunes Search) or Podcast Index: podcast search, only when chosen as the search directory in Settings, Podcasts (off by default; podcasts can always be added by feed URL)</li>
 </ul>
 

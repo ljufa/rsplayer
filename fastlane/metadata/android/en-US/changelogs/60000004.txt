@@ -1,0 +1,5 @@
+Missing covers are now found through MusicBrainz and the Cover Art Archive, as Last.fm stopped answering these lookups. Turn on "Album art background and cover download" in Settings to use it.
+
+A radio station's logo no longer disappears when a track has no cover of its own.
+
+Updated libraries, including tauri 2.13 and iroh 1.7 for multiroom.

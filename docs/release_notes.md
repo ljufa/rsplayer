@@ -1,8 +1,6 @@
 # Release Notes
 
-## v6.0.0 (unreleased)
-
-> Not released yet: this section describes what is in development for the next version.
+## v6.0.0 (2026-12-15)
 
 ### New features
 
@@ -24,6 +22,29 @@ Your queue stays where it was: playing something in RSPlayer (a queue song, a ra
 
 - The plugin protocol (`rsplayer_plugin_api`) and a Rust SDK (`rsplayer_plugin_sdk`) are in this repository. Plugins receive player events, or act as receivers that play audio chosen elsewhere: they report the track, state, position and volume, and send PCM over a local connection that RSPlayer plays through its normal output path. See [Plugins Architecture](plugins_architecture.md).
 - `rsplayer_plugins` has a template for each kind (`event-logger`, `test-tone`) and a script that builds archives and deb/rpm packages, also for the Raspberry Pi.
+
+### Improvements
+
+#### Online covers from MusicBrainz and the Cover Art Archive
+
+When a song has no cover of its own, RSPlayer now finds one through [MusicBrainz](https://musicbrainz.org) and the [Cover Art Archive](https://coverartarchive.org) instead of Last.fm. Last.fm now only answers these lookups for paid Pro accounts, so covers had stopped appearing. For songs from your library the album is looked up by its title and artist; for radio the track is looked up by its title and artist, without remix or live tags like "(Extended Mix)". Covers are 500 pixels wide. No account or API key is needed.
+
+As before, the lookup only runs while "Album art background and cover download" is on (off by default on Android), and it is made by the web interface in your browser or app. Coverage of very new or obscure releases can be lower than Last.fm's: such songs show no cover. Scrobbling to Last.fm is not affected.
+
+### Fixes
+
+#### Radio station covers no longer disappear
+
+A radio station's logo, or the cover its stream sent first, used to vanish as soon as a track without its own image started and the online lookup found no cover. It now stays on screen until the station sends a track image or a cover is found, and comes back for later tracks without one. Switching stations starts again from the new station's logo.
+
+#### Desktop app: mounting network shares on minimal systems
+
+On minimal installs such as Raspberry Pi OS Lite based on Debian 13, mounting a Samba (SMB) or NFS share from the desktop app failed with a permission error, while the same share mounted fine from the server package ([#41](https://github.com/ljufa/rsplayer/issues/41)). The desktop app mounts through `pkexec`, which Debian 13 moved into its own package that such systems do not have. The desktop deb and rpm packages now depend on `pkexec` and the Arch package on `polkit`, so it is installed with the app. If it is still missing (for example after installing the package without its dependencies), the error now says what to install: `pkexec` on Debian, Ubuntu and Raspberry Pi OS, `polkit` on Fedora and Arch.
+
+### Dependencies
+
+- **tauri 2.13.1** (desktop and Android app), **iroh 1.7** (multiroom), **axum-server 0.9** (HTTPS), **rusty-s3 0.12** (remote S3 libraries), **nix 0.32** (mounting), **rubato 5.1**, **rustls 0.23.49**, **tokio 1.54.2**, **postcard 1.2** and smaller updates.
+- **feed-rs** (podcast feeds) still stays at 2.4 and **jni** (Android app) at 0.21: the newer versions drop podcast episode durations and artwork, and do not match the Android windowing library.
 
 ## v5.8.1 (2026-11-23)
 

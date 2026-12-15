@@ -1,6 +1,6 @@
 # Plugins
 
-> **Unreleased.** Plugins come with RSPlayer 6.0.0, which is not released yet. This page describes the version in development.
+> Plugins need RSPlayer 6.0.0 or newer.
 
 Plugins add services to RSPlayer, such as Spotify Connect, without making them part of RSPlayer itself. A plugin is a separate program: when an online service changes, an update of the plugin fixes it, without a new RSPlayer release. Plugins live in their own repository, [rsplayer_plugins](https://github.com/ljufa/rsplayer_plugins).
 
