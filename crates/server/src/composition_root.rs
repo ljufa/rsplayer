@@ -82,6 +82,8 @@ pub struct AppContainer {
     pub multiroom_follower_active: Arc<AtomicBool>,
     /// Audio-side multiroom plumbing — `Some` when multiroom is enabled.
     pub multiroom: Option<MultiroomParts>,
+    /// Bluetooth input. Reports nothing when it is off or unsupported.
+    pub bluetooth_input: bluetooth_input::BluetoothInput,
     /// Starts the Bluetooth service, `Some` when Bluetooth input is enabled
     /// and this build supports it.
     pub bluetooth_runner: Option<bluetooth_input::Runner>,
@@ -218,8 +220,10 @@ pub fn build_app_container(config: &ArcConfiguration, shared_db: &Arc<fjall::Dat
         info!("Scrobble service started.");
     }
 
-    let bluetooth_runner = bluetooth_input::prepare(&settings.bluetooth_settings, || bluetooth_input::ServerParts {
+    let (bluetooth_input, bluetooth_runner) = bluetooth_input::prepare(&settings.bluetooth_settings, || bluetooth_input::ServerParts {
         external_inputs: external_inputs.clone(),
+        player_service: player_service.clone(),
+        multiroom_follower_active: multiroom_follower_active.clone(),
         changes_tx: state_changes_tx.clone(),
     });
 
@@ -264,6 +268,7 @@ pub fn build_app_container(config: &ArcConfiguration, shared_db: &Arc<fjall::Dat
         multiroom_commands,
         multiroom_follower_active,
         multiroom,
+        bluetooth_input,
         bluetooth_runner,
     }))
 }

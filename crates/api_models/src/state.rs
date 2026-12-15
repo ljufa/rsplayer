@@ -154,6 +154,29 @@ pub enum StateChangeEvent {
     /// Scrobbling connection state, sent on `ScrobbleCommand::QueryStatus`
     /// and whenever it changes.
     ScrobbleStatusEvent(crate::scrobble::ScrobbleStatus),
+    /// Bluetooth input state, sent on every change and on
+    /// `QueryCurrentPlayerInfo` (only when Bluetooth input is enabled).
+    BluetoothStateEvent(BluetoothState),
+}
+
+/// Bluetooth input (A2DP sink) as the UI shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BluetoothState {
+    /// The service runs: phones can connect.
+    pub ready: bool,
+    /// Name of the connected phone.
+    pub device: Option<String>,
+    /// The negotiated codec, e.g. "aptX HD 48000 Hz, stereo".
+    pub codec: Option<String>,
+    /// The phone's audio plays through this player now (it streams and
+    /// local playback has not taken over).
+    pub active: bool,
+    /// Accepting new phones (pairing) for this many more seconds, as of
+    /// when the event was sent.
+    pub pairing_secs: Option<u32>,
+    /// The adapter's Bluetooth name, as phones see it.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

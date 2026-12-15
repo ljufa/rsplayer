@@ -56,6 +56,7 @@ pub async fn handle_user_commands(
     multiroom_follower_active: std::sync::Arc<std::sync::atomic::AtomicBool>,
     state_changes_sender: Sender<StateChangeEvent>,
     sleep_timer: crate::sleep_timer::SleepTimerHandle,
+    bluetooth_input: crate::bluetooth_input::BluetoothInput,
 ) {
     let ctx = CommandContext::new(
         player_service,
@@ -71,6 +72,7 @@ pub async fn handle_user_commands(
         multiroom_follower_active,
         state_changes_sender,
         sleep_timer,
+        bluetooth_input,
     );
 
     // recv() returns None only when every sender is gone — the process is

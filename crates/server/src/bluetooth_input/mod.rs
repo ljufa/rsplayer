@@ -2,8 +2,8 @@
 //! Bluetooth speaker.
 //!
 //! The rest of the server uses this facade whether or not the build has
-//! Bluetooth (the `bluetooth` feature, Linux only). Without it, [`prepare`]
-//! starts nothing.
+//! Bluetooth (the `bluetooth` feature, Linux only). Without it,
+//! [`BluetoothInput`] reports nothing and [`prepare`] starts nothing.
 //!
 //! [`prepare`] runs in the composition root, and `lib.rs` spawns the returned
 //! [`Runner`], which starts the service, and stops it when the server shuts
@@ -13,18 +13,57 @@
 mod service;
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use api_models::settings::BluetoothSettings;
-use api_models::state::StateChangeEvent;
+use api_models::state::{BluetoothState, PlayerInfo, StateChangeEvent};
 use playback::rsp::external_input::ExternalInputs;
+use playback::rsp::player_service::PlayerService;
 use tokio::sync::broadcast;
 
-/// What the Bluetooth input needs from the rest of the server: a phone
-/// that streams becomes an external input, which plays on the player's
-/// output.
+use crate::volume_sync::VolumeSync;
+
+/// What the Bluetooth input needs from the rest of the server.
+///
+/// A phone that streams becomes an external input, which plays on the
+/// player's output. A phone whose player does not play (system sounds)
+/// leaves local playback alone, and a multiroom follower does not take a
+/// phone.
 pub struct ServerParts {
     pub external_inputs: Arc<ExternalInputs>,
+    pub player_service: Arc<PlayerService>,
+    pub multiroom_follower_active: Arc<AtomicBool>,
     pub changes_tx: broadcast::Sender<StateChangeEvent>,
+}
+
+/// Handle for the command handlers. Cheap to clone. The default is a
+/// Bluetooth input that is off.
+#[derive(Clone, Default)]
+pub struct BluetoothInput {
+    #[cfg(all(target_os = "linux", feature = "bluetooth"))]
+    handle: Option<service::Handle>,
+}
+
+impl BluetoothInput {
+    /// The Bluetooth state for the UI. `None` when Bluetooth input is off or
+    /// unsupported.
+    #[must_use]
+    pub fn state(&self) -> Option<BluetoothState> {
+        #[cfg(all(target_os = "linux", feature = "bluetooth"))]
+        return self.handle.as_ref().map(service::Handle::state);
+        #[cfg(not(all(target_os = "linux", feature = "bluetooth")))]
+        None
+    }
+
+    /// The phone's audio format and codec, while the phone is the input in
+    /// charge.
+    #[must_use]
+    pub fn player_info(&self) -> Option<PlayerInfo> {
+        #[cfg(all(target_os = "linux", feature = "bluetooth"))]
+        return self.handle.as_ref().and_then(service::Handle::player_info);
+        #[cfg(not(all(target_os = "linux", feature = "bluetooth")))]
+        None
+    }
 }
 
 /// Starts the Bluetooth service and handles its events.
@@ -35,17 +74,22 @@ pub struct Runner {
 
 impl Runner {
     /// Start the service on its own task. It runs until [`Running::stop`].
-    pub fn spawn(self) -> Running {
+    /// `volume` shares the volume with the phone while it is in charge
+    /// (`None`: the player has no volume control).
+    pub fn spawn(self, volume: Option<Arc<VolumeSync>>) -> Running {
         #[cfg(all(target_os = "linux", feature = "bluetooth"))]
         {
             let (stop, stop_rx) = tokio::sync::oneshot::channel();
             Running {
                 stop,
-                task: tokio::spawn(self.inner.run(stop_rx)),
+                task: tokio::spawn(self.inner.run(volume, stop_rx)),
             }
         }
         #[cfg(not(all(target_os = "linux", feature = "bluetooth")))]
-        Running {}
+        {
+            let _ = volume;
+            Running {}
+        }
     }
 }
 
@@ -80,21 +124,20 @@ impl Running {
 }
 
 /// The Bluetooth input as configured. `server` is only called when it is
-/// enabled. `None` when it is off or this build has no Bluetooth.
-pub fn prepare(settings: &BluetoothSettings, server: impl FnOnce() -> ServerParts) -> Option<Runner> {
+/// enabled. No runner when it is off or this build has no Bluetooth.
+pub fn prepare(settings: &BluetoothSettings, server: impl FnOnce() -> ServerParts) -> (BluetoothInput, Option<Runner>) {
     if !settings.enabled {
-        return None;
+        return (BluetoothInput::default(), None);
     }
     #[cfg(all(target_os = "linux", feature = "bluetooth"))]
     {
-        Some(Runner {
-            inner: service::prepare(settings.clone(), server()),
-        })
+        let (handle, inner) = service::prepare(settings.clone(), server());
+        (BluetoothInput { handle: Some(handle) }, Some(Runner { inner }))
     }
     #[cfg(not(all(target_os = "linux", feature = "bluetooth")))]
     {
         let _ = server;
         log::warn!("Bluetooth input is enabled, but this build has no Bluetooth support");
-        None
+        (BluetoothInput::default(), None)
     }
 }

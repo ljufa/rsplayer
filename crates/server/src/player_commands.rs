@@ -26,6 +26,15 @@ pub fn handle_player_command(cmd: api_models::common::PlayerCommand, ctx: &Comma
         ctx.send_error("Playback is controlled by the multiroom group leader. Leave the group to control it locally.");
         return;
     }
+    if matches!(cmd, QueryCurrentPlayerInfo) {
+        if let Some(bluetooth) = ctx.bluetooth_input.state() {
+            ctx.send_event(StateChangeEvent::BluetoothStateEvent(bluetooth));
+        }
+        // An external input's format is not the player's: the phone's codec.
+        if let Some(info) = ctx.bluetooth_input.player_info() {
+            ctx.send_event(StateChangeEvent::PlayerInfoEvent(info));
+        }
+    }
     if external_input_command(&cmd, ctx) {
         return;
     }
@@ -193,6 +202,7 @@ mod tests {
             c.multiroom_follower_active.clone(),
             c.state_changes_tx.clone(),
             sleep_timer,
+            crate::bluetooth_input::BluetoothInput::default(),
         );
         let mut events = c.state_changes_tx.subscribe();
 

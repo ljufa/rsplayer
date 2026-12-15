@@ -168,6 +168,7 @@ async fn run(
         multiroom_commands,
         multiroom_follower_active,
         multiroom,
+        bluetooth_input,
         bluetooth_runner,
         ..
     } = *container;
@@ -247,7 +248,7 @@ async fn run(
 
     // Runs for the server's lifetime and is stopped below. It ends early
     // only if the service fails to start, which is logged and notified there.
-    let bluetooth = bluetooth_runner.map(bluetooth_input::Runner::spawn);
+    let bluetooth = bluetooth_runner.map(|runner| runner.spawn(volume_sync.clone()));
 
     let multiroom_settings = config.get_settings().multiroom_settings;
     let sync_service_future = {
@@ -311,7 +312,8 @@ async fn run(
                     multiroom_commands_tx,
                     multiroom_follower_active,
                     state_changes_tx.clone(),
-                    sleep_timer))
+                    sleep_timer,
+                    bluetooth_input))
             => {
                 error!("Exit from command handler thread.");
             }
