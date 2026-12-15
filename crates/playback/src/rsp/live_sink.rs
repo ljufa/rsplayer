@@ -23,10 +23,15 @@
 //!   by at most [`MAX_ADJUST`] and gliding from one ratio to the next.
 //!
 //! Playback starts once the realtime target or [`PACED_PRIME_MS`] (paced)
-//! are queued. When the queue runs dry it starts over the same way.
+//! are buffered. When the queue runs dry it starts over the same way.
 //! The output is opened at the first audio of a stream (the `before_open`
 //! hook runs first, e.g. to stop local playback) and closed on
 //! [`LiveSink::reset`], so the device is free while the source is paused.
+//! A realtime stream lets the output play silence while it primes: the
+//! target depends on the device period, and the level on the device's own
+//! buffer, and both are only known once the device runs. Priming then
+//! counts the device's buffer too, and what is beyond the target is
+//! dropped before anything is written, where nobody hears it missing.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU64, Ordering};
@@ -64,6 +69,11 @@ pub const MAX_ADJUST: f64 = 0.003;
 /// Buffered realtime audio this far above the target is cut back to the
 /// target (a sender's start burst), not resampled away.
 const HARD_HIGH_MS: u64 = 300;
+/// How long a realtime stream primes without the device's delay, for a
+/// driver that reports none. Audio queued meanwhile beyond the target is
+/// never played, so this is short: a driver that reports a delay does so
+/// at its first callback, one period after the output opened.
+const MEASURE_TIMEOUT: Duration = Duration::from_millis(200);
 /// A realtime source's audio beyond this is dropped in `push`.
 const MAX_QUEUE_MS: u64 = 2_000;
 /// Frames per write, and per drift resampler chunk. Every write into the
@@ -326,6 +336,8 @@ struct Worker {
     /// Ran dry; counts as an underrun if audio comes again without a reset.
     starved: bool,
     retry_at: Option<Instant>,
+    /// When the output was opened.
+    opened_at: Option<Instant>,
     scratch: Vec<f32>,
     /// Audio for the output not yet making up a whole chunk (the drift
     /// resampler's output length varies by a few frames).
@@ -447,6 +459,7 @@ impl Worker {
             primed: false,
             starved: false,
             retry_at: None,
+            opened_at: None,
             scratch: Vec::new(),
             pending: Vec::new(),
         }
@@ -506,11 +519,20 @@ impl Worker {
                 self.wait(Duration::from_millis(50));
                 return Ok(());
             }
-            let prime_ms = match self.cfg.mode {
-                ClockMode::Realtime => self.target_ms(),
-                ClockMode::Paced => PACED_PRIME_MS,
+            let ready = match self.cfg.mode {
+                ClockMode::Realtime => {
+                    if queued > 0 && self.output.is_none() {
+                        // Play silence while priming, see the module docs.
+                        self.open_output()?;
+                    }
+                    // At least a chunk queued: a device that reports a delay
+                    // as large as the target would start empty and run dry
+                    // at once, again and again.
+                    self.output_measured() && level >= self.target_ms() && queued >= CHUNK_FRAMES * self.channels()
+                }
+                ClockMode::Paced => self.ms(queued) >= PACED_PRIME_MS,
             };
-            if self.ms(queued) < prime_ms {
+            if !ready {
                 self.wait(Duration::from_millis(10));
                 return Ok(());
             }
@@ -564,18 +586,39 @@ impl Worker {
     /// Enough is queued: open the output and start writing.
     fn start_playing(&mut self) -> Result<()> {
         if self.output.is_none() {
-            self.output = Some(self.open()?);
-            self.shared.output_open.store(true, Ordering::Relaxed);
+            self.open_output()?;
         }
-        if self.drift.is_some() {
-            // A sender's start burst: begin at the target, not above it.
-            self.drop_to(self.target_ms());
+        if let Some(drift) = &mut self.drift {
+            // Begin at the target, counting what the device still has to
+            // play: nothing is written yet, so nothing heard goes missing.
+            // This also cuts a sender's start burst.
+            drift.window = LevelWindow::new(Instant::now());
+            let lag_ms = self.output.as_ref().map_or(0, |o| o.playback_lag_micros() / 1000);
+            let chunk_ms = self.ms(CHUNK_FRAMES * self.channels());
+            self.drop_to(queue_to_keep_ms(self.target_ms(), lag_ms, chunk_ms));
         }
         if std::mem::take(&mut self.starved) {
             self.shared.underruns.fetch_add(1, Ordering::Relaxed);
         }
         self.primed = true;
         Ok(())
+    }
+
+    fn open_output(&mut self) -> Result<()> {
+        self.output = Some(self.open()?);
+        self.opened_at = Some(Instant::now());
+        self.shared.output_open.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// The device period and the device's delay are known, or the driver
+    /// did not report a delay in time.
+    fn output_measured(&self) -> bool {
+        let Some(output) = &self.output else {
+            return false;
+        };
+        output.device_period_micros().is_some() && output.has_latency_measurement()
+            || self.opened_at.is_some_and(|at| at.elapsed() >= MEASURE_TIMEOUT)
     }
 
     /// Drop the oldest queued audio down to `ms`.
@@ -667,6 +710,7 @@ impl Worker {
     }
 
     fn close_output(&mut self) {
+        self.opened_at = None;
         if let Some(output) = self.output.take() {
             output.flush();
             drop(output);
@@ -694,6 +738,13 @@ impl Worker {
         let queue = self.shared.queue();
         let _ = self.shared.changed.wait_timeout(queue, timeout);
     }
+}
+
+/// Audio to keep queued at a start, so that the queue and what the device
+/// still has to play make up the target, and at least `min_ms` to write.
+const fn queue_to_keep_ms(target_ms: u64, device_lag_ms: u64, min_ms: u64) -> u64 {
+    let keep = target_ms.saturating_sub(device_lag_ms);
+    if keep > min_ms { keep } else { min_ms }
 }
 
 /// Averages the queue level over one-second windows.
@@ -847,6 +898,14 @@ mod tests {
         let undershoot = errors.iter().fold(0.0f64, |m, &e| m.min(e));
         assert!(undershoot > -120.0, "undershoot {undershoot} ms");
         assert!(errors[4000..].iter().all(|e| e.abs() < 4.0));
+    }
+
+    #[test]
+    fn a_start_counts_what_the_device_still_plays() {
+        assert_eq!(queue_to_keep_ms(375, 0, 11), 375);
+        assert_eq!(queue_to_keep_ms(375, 120, 11), 255);
+        assert_eq!(queue_to_keep_ms(375, 370, 11), 11);
+        assert_eq!(queue_to_keep_ms(375, 400, 11), 11);
     }
 
     #[test]
