@@ -18,7 +18,7 @@ strum = "0.28"
 strum_macros = "0.28"
 api_models = { path = "../crates/api_models" }
 gloo-console = { version = "0.4" }
-gloo-net = { version = "0.7" }
+gloo-net = { version = "0.8" }
 indextree = "4"
 web-sys = { version = "0.3", features = [
     "HtmlCanvasElement", "HtmlElement", "CanvasRenderingContext2d",
