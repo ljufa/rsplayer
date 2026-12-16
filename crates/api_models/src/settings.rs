@@ -47,6 +47,11 @@ pub struct Settings {
     pub demo_mode: bool,
     #[serde(default)]
     pub desktop_mode: bool,
+    /// The server can take Bluetooth input: built with it, on Linux, with a
+    /// system D-Bus to reach `BlueZ` over. Set by the server when it reports
+    /// the settings.
+    #[serde(default)]
+    pub bluetooth_available: bool,
     #[serde(default)]
     pub remote_access_url: Option<String>,
     /// Desktop app and Android: listen on all network interfaces so other devices can
@@ -76,6 +81,111 @@ pub struct Settings {
     pub subsonic_settings: SubsonicSettings,
     #[serde(default)]
     pub plugin_settings: crate::plugin::PluginSettings,
+    #[validate(nested)]
+    pub bluetooth_settings: BluetoothSettings,
+}
+
+/// Bluetooth input (A2DP sink): phones stream to this player as to a
+/// Bluetooth speaker. Linux with `BlueZ` only. Read when the server starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Validate)]
+pub struct BluetoothSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Name phones show for this player. Empty: keep the adapter's current
+    /// name. The adapter's own name comes back when Bluetooth input stops.
+    #[serde(default)]
+    #[validate(length(max = BluetoothSettings::NAME_MAX_LEN))]
+    pub name: String,
+    /// `BlueZ` adapter, e.g. "hci0".
+    #[serde(default = "default_bluetooth_adapter")]
+    #[validate(length(min = 1, max = 32))]
+    pub adapter: String,
+    /// Codecs to offer, by id: "`aptx_hd`", "aptx", "aac", "sbc", "opus".
+    /// Empty: aptX HD, aptX (if the system's libfreeaptx is installed), AAC
+    /// and SBC.
+    #[serde(default)]
+    pub codecs: Vec<String>,
+    /// How long a pairing window lasts: discoverable and accepting new
+    /// phones. Opened from the settings page, and at start while nothing is
+    /// paired. See [`BluetoothSettings::pairing_window`].
+    #[serde(default = "default_bluetooth_pairing_secs")]
+    #[validate(range(min = BluetoothSettings::PAIRING_WINDOW_MIN_SECS, max = BluetoothSettings::PAIRING_WINDOW_MAX_SECS))]
+    pub pairing_window_secs: u32,
+    /// Delay of the equipment after the output (AV receiver, soundbar),
+    /// added to the latency reported to phones for video sync.
+    #[serde(default)]
+    #[validate(range(max = BluetoothSettings::OUTPUT_DELAY_MAX_MS))]
+    pub output_delay_ms: u32,
+}
+
+/// A codec Bluetooth input can offer, as settings and UI know it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BluetoothCodec {
+    /// Stored in [`BluetoothSettings::codecs`].
+    pub id: &'static str,
+    pub name: &'static str,
+    /// Offered when no codecs are configured.
+    pub default: bool,
+}
+
+impl BluetoothSettings {
+    /// Longest name, in characters (`BlueZ` keeps at most 247 bytes).
+    pub const NAME_MAX_LEN: u64 = 247;
+    pub const PAIRING_WINDOW_MIN_SECS: u32 = 30;
+    pub const PAIRING_WINDOW_MAX_SECS: u32 = 3600;
+    pub const OUTPUT_DELAY_MAX_MS: u32 = 2000;
+
+    /// The pairing window in seconds, within the allowed range. Settings
+    /// from before the pairing button may hold 0.
+    #[must_use]
+    pub fn pairing_window(&self) -> u32 {
+        self.pairing_window_secs
+            .clamp(Self::PAIRING_WINDOW_MIN_SECS, Self::PAIRING_WINDOW_MAX_SECS)
+    }
+
+    /// All codecs, in order of preference (the order they are offered in).
+    /// Opus is not a default: offered next to other codecs it made the
+    /// Android phones tested switch codec about a second into a stream, which
+    /// interrupts the audio (see `CodecKind::DEFAULT` in the bluetooth crate).
+    pub const CODECS: [BluetoothCodec; 5] = [
+        BluetoothCodec { id: "aptx_hd", name: "aptX HD", default: true },
+        BluetoothCodec { id: "aptx", name: "aptX", default: true },
+        BluetoothCodec { id: "opus", name: "Opus", default: false },
+        BluetoothCodec { id: "aac", name: "AAC", default: true },
+        BluetoothCodec { id: "sbc", name: "SBC", default: true },
+    ];
+
+    /// The codec ids in effect: the configured ones, or the defaults when
+    /// none are configured.
+    #[must_use]
+    pub fn offered_codecs(&self) -> Vec<String> {
+        if self.codecs.is_empty() {
+            Self::CODECS.iter().filter(|c| c.default).map(|c| c.id.to_string()).collect()
+        } else {
+            self.codecs.clone()
+        }
+    }
+}
+
+fn default_bluetooth_adapter() -> String {
+    "hci0".to_string()
+}
+
+const fn default_bluetooth_pairing_secs() -> u32 {
+    180
+}
+
+impl Default for BluetoothSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            name: String::new(),
+            adapter: default_bluetooth_adapter(),
+            codecs: Vec::new(),
+            pairing_window_secs: default_bluetooth_pairing_secs(),
+            output_delay_ms: 0,
+        }
+    }
 }
 
 /// What happens when the sleep timer ends, besides pausing playback (which
@@ -1033,6 +1143,7 @@ impl Default for Settings {
             version: String::new(),
             demo_mode: false,
             desktop_mode: false,
+            bluetooth_available: false,
             remote_access_url: None,
             allow_remote_access: default_allow_remote_access(),
             ui_preferences: UiPreferences::default(),
@@ -1044,6 +1155,7 @@ impl Default for Settings {
             scrobble_settings: crate::scrobble::ScrobbleSettings::default(),
             subsonic_settings: SubsonicSettings::default(),
             plugin_settings: crate::plugin::PluginSettings::default(),
+            bluetooth_settings: BluetoothSettings::default(),
         }
     }
 }

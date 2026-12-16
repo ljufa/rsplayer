@@ -24,7 +24,7 @@ use tokio::sync::mpsc::{self, Receiver};
 
 use api_models::common::SystemCommand;
 use api_models::common::UserCommand::{
-    self, Metadata, Multiroom, Player, Playlist, Podcast, Queue, Scrobble, Storage, SubscribeVuEvents, System, UpdateDsp,
+    self, Bluetooth, Metadata, Multiroom, Player, Playlist, Podcast, Queue, Scrobble, Storage, SubscribeVuEvents, System, UpdateDsp,
 };
 use api_models::state::StateChangeEvent;
 
@@ -56,6 +56,7 @@ pub async fn handle_user_commands(
     multiroom_follower_active: std::sync::Arc<std::sync::atomic::AtomicBool>,
     state_changes_sender: Sender<StateChangeEvent>,
     sleep_timer: crate::sleep_timer::SleepTimerHandle,
+    bluetooth_input: crate::bluetooth_input::BluetoothInput,
 ) {
     let ctx = CommandContext::new(
         player_service,
@@ -71,6 +72,7 @@ pub async fn handle_user_commands(
         multiroom_follower_active,
         state_changes_sender,
         sleep_timer,
+        bluetooth_input,
     );
 
     // recv() returns None only when every sender is gone — the process is
@@ -110,6 +112,15 @@ pub async fn handle_user_commands(
                 if let Err(e) = multiroom_commands_tx.send(multiroom_cmd).await {
                     debug!("Multiroom command dropped (multiroom disabled?): {e}");
                 }
+            }
+            Bluetooth(bluetooth_cmd) => {
+                let seconds = match bluetooth_cmd {
+                    api_models::common::BluetoothCommand::StartPairing => {
+                        Some(ctx.config_store.get_settings().bluetooth_settings.pairing_window())
+                    }
+                    api_models::common::BluetoothCommand::StopPairing => None,
+                };
+                ctx.bluetooth_input.set_pairing(seconds);
             }
             Podcast(podcast_cmd) => {
                 handle_podcast_command(podcast_cmd, &ctx);

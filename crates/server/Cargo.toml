@@ -11,7 +11,9 @@ description = "RSPlayer - Music Player"
 name = "rsplayer"
 maintainer = "Dragan Ljubojevic <dragan.ljubojevic@gmail.com>"
 copyright = "2026, Dragan Ljubojevic <dragan.ljubojevic@gmail.com>"
-suggests = "nfs-common (>= 1:1.3.4-6), cifs-utils (>= 2:6.9-1)"
+suggests = "nfs-common (>= 1:1.3.4-6), cifs-utils (>= 2:6.9-1), bluez"
+# aptX / aptX HD for Bluetooth input, loaded at runtime. Without it phones get AAC or SBC.
+recommends = "libfreeaptx0"
 depends = "libasound2 (>= 1.2.4-1.1)"
 section = "Sound"
 priority = "optional"
@@ -86,6 +88,8 @@ fi
 """
 
 post_install_script = """
+# Bluetooth input: some BlueZ D-Bus policies only let the bluetooth group in
+getent group bluetooth >/dev/null && usermod -a -G bluetooth rsplayer 2>/dev/null || :
 # Set ownership of /opt/rsplayer
 chown -R rsplayer /opt/rsplayer 2>/dev/null || :
 mkdir -p /mnt/rsplayer
@@ -122,13 +126,24 @@ fi
 alsa-lib = ">= 1.2.4"
 shadow-utils = "*"
 
+[package.metadata.generate-rpm.recommends]
+# aptX / aptX HD for Bluetooth input (loaded at runtime)
+libfreeaptx = "*"
+
 [package.metadata.generate-rpm.suggests]
 nfs-utils = "*"
+bluez = "*"
 
 [features]
 default = ["alsa"]
 alsa = ["hardware/alsa"]
 lirc = ["hardware/lirc"]
+# Bluetooth input (A2DP sink) through BlueZ. Linux only, a no-op elsewhere.
+# Off by default: only the Linux server release builds turn it on
+# (`build_release` in Makefile.toml, for the deb, rpm and Arch packages and
+# the raw binary). aptX / aptX HD load the system's libfreeaptx at runtime, so there is no
+# build-time dependency. Without the library they are not offered.
+bluetooth = ["dep:bluetooth", "bluetooth/aptx"]
 # ASIO output on Windows (see docs/build.md). Enabled for Windows release builds.
 asio = ["playback/asio", "cpal/asio"]
 
@@ -175,6 +190,7 @@ rand = "0.10"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nix = { version = "0.32", features = ["mount", "user"] }
+bluetooth = { path = "../bluetooth", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

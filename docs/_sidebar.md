@@ -7,6 +7,7 @@
   - [Remote Library (S3)](remote_library.md)
   - [Subsonic API](subsonic.md)
   - [Plugins](plugins.md)
+  - [Bluetooth Input](bluetooth.md)
   - [Troubleshooting](troubleshooting.md)
 - **Development**
   - [Building from Source](build.md)

@@ -38,6 +38,8 @@ pub struct CommandContext {
     pub multiroom_follower_active: Arc<AtomicBool>,
     pub state_changes_sender: Sender<StateChangeEvent>,
     pub sleep_timer: crate::sleep_timer::SleepTimerHandle,
+    /// The Bluetooth state for the UI.
+    pub bluetooth_input: crate::bluetooth_input::BluetoothInput,
 }
 
 impl CommandContext {
@@ -56,6 +58,7 @@ impl CommandContext {
         multiroom_follower_active: Arc<AtomicBool>,
         state_changes_sender: Sender<StateChangeEvent>,
         sleep_timer: crate::sleep_timer::SleepTimerHandle,
+        bluetooth_input: crate::bluetooth_input::BluetoothInput,
     ) -> Self {
         Self {
             player_service,
@@ -71,6 +74,7 @@ impl CommandContext {
             multiroom_follower_active,
             state_changes_sender,
             sleep_timer,
+            bluetooth_input,
         }
     }
 

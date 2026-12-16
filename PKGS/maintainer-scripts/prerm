@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Stop the service before its files are removed, as the rpm and Arch
+# packages do. When it stops, it unregisters from BlueZ and gives the
+# Bluetooth adapter its pairing settings and name back.
+if [ "$1" = "remove" ]; then
+    systemctl disable --now rsplayer || true
+fi

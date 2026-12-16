@@ -42,16 +42,16 @@ The `cross` tool uses a container engine to manage the cross-compilation environ
 
 Install the necessary cargo tools for building the application and Linux packages:
 ```bash
-cargo install cross
-cargo install cargo-deb
-cargo install cargo-make
+cargo install cross --locked
+cargo install cargo-deb --locked
+cargo install cargo-make --locked
 ```
 
 ### 4. Dioxus CLI
 
 Install the Dioxus CLI for building the frontend:
 ```bash
-cargo install dioxus-cli
+cargo install dioxus-cli --locked
 ```
 
 ### 5. Node.js and npm
@@ -124,6 +124,38 @@ The build is orchestrated using `cargo-make`. Build the frontend release first, 
     cargo make package_deb_release
     ```
 
+### Bluetooth input (`bluetooth` feature)
+
+[Bluetooth input](bluetooth.md) is a cargo feature of the server, off by default. `cargo make build_release` (and the Pi deploy builds `build_release_3` and `build_release_4`) turn it on, so the deb, rpm and Arch packages and the raw Linux release binaries have it. The Docker image uses the same binary. Every other build leaves it out: `cargo make build_dev` and `run_local`, the desktop app (also Flatpak and Snap), Android, macOS and Windows.
+
+A server build with Bluetooth input:
+
+```bash
+cargo build --release -p rsplayer --features bluetooth
+```
+
+The feature only builds on Linux. It needs no system libraries at build time: BlueZ is reached over D-Bus (zbus, pure Rust), and libfreeaptx is loaded when RSPlayer starts. Without the feature the server has no Bluetooth code at all. The release binary grows by about 3 MB with it.
+
+Tests of the `bluetooth` crate:
+
+```bash
+# decoders against ffmpeg's output, RTP, codec configuration, AVRCP, volume, pairing
+cargo test -p bluetooth --features aptx
+
+# against the BlueZ of this machine, read-only (needs adapter hci0)
+cargo test -p bluetooth -- --ignored finds_the_local_adapter
+```
+
+The aptX and aptX HD tests compare against ffmpeg's output in `crates/bluetooth/tests/fixtures` and need libfreeaptx installed (`libfreeaptx0` on Debian). Without it they print "skipped" and pass. `cargo make test_ci` runs them with `--all-features`. `crates/bluetooth/tests/fixtures/make.sh` regenerates the fixtures with ffmpeg.
+
+Fuzz targets cover everything a phone controls: RTP packets, the decoders and the codec configuration bytes. They need nightly Rust and `cargo install cargo-fuzz`. See `crates/bluetooth/fuzz/README.md`:
+
+```bash
+cd crates/bluetooth/fuzz
+python3 make_corpus.py
+cargo +nightly fuzz run -O --target x86_64-unknown-linux-gnu decode_aac -- -max_total_time=1800
+```
+
 ### macOS targets
 
 macOS binaries are built **natively on a Mac** (cross-compiling from Linux is not supported — the osxcross-based pipeline was removed in v4.0.0; CI uses GitHub macOS runners). On a Mac with Rust, `cargo-make`, and the Dioxus CLI installed:
@@ -145,8 +177,8 @@ Windows builds must be compiled natively on a Windows machine (or a Windows GitH
 2. **Visual Studio Build Tools** or Visual Studio with the "Desktop development with C++" workload (needed by some C dependencies).
 3. **cargo-make** and **tauri-cli** (for the desktop app):
    ```powershell
-   cargo install cargo-make
-   cargo install tauri-cli --version "^2"
+   cargo install cargo-make --locked
+   cargo install tauri-cli --version "^2" --locked
    ```
 4. **Node.js** — required for the web UI CSS build step.
 5. **LLVM** — required for `bindgen` (ASIO). Install from [releases.llvm.org](https://releases.llvm.org/) or `choco install llvm`, then set `LIBCLANG_PATH` to its `bin` directory (e.g. `C:\Program Files\LLVM\bin`).

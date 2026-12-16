@@ -261,6 +261,7 @@ async fn get_settings(State(state): State<AppState>, Query(query): Query<HashMap
     settings.version = env!("CARGO_PKG_VERSION").to_string();
     settings.demo_mode = env::var("DEMO_MODE").is_ok();
     settings.desktop_mode = env::var("RSPLAYER_DESKTOP").is_ok();
+    settings.bluetooth_available = crate::bluetooth_input::supported();
     settings.install_method = hardware::platform::detect_install_method();
     // Only while the server really listens on the network: a changed allow_remote_access
     // takes effect after the restart.

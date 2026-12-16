@@ -10,6 +10,8 @@ _setup_user() {
     fi
     # uucp owns USB serial devices on Arch (dialout on Debian): RP2040 front panel
     usermod -a -G audio,dialout,uucp,i2c,gpio,spi,input rsplayer 2>/dev/null || true
+    # Bluetooth input. The group exists once bluez is installed.
+    getent group bluetooth >/dev/null && usermod -a -G bluetooth rsplayer 2>/dev/null || true
     mkdir -p /mnt/rsplayer
     chown rsplayer /mnt/rsplayer
 }

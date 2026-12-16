@@ -11,7 +11,9 @@ license=('MIT')
 depends=('alsa-lib' 'libgcc' 'glibc')
 optdepends=('nfs-utils: mount NFS music shares'
             'cifs-utils: mount SMB music shares'
-            'polkit: power off / reboot from the web UI')
+            'polkit: power off / reboot from the web UI'
+            'bluez: play from phones over Bluetooth'
+            'libfreeaptx: aptX / aptX HD for Bluetooth input')
 provides=('rsplayer')
 conflicts=('rsplayer')
 backup=('opt/rsplayer/env' 'opt/rsplayer/self.crt' 'opt/rsplayer/self.key')

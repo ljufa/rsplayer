@@ -16,6 +16,11 @@ if [ "$1" = "configure" ]; then
         usermod -a -G i2c,gpio,spi,audio,input rsplayer || true
         chown -R rsplayer /opt/rsplayer
     fi
+    # Bluetooth input: some BlueZ D-Bus policies (older Debian) only let the
+    # bluetooth group in. The group exists once bluez is installed.
+    if getent group bluetooth >/dev/null; then
+        usermod -a -G bluetooth rsplayer || true
+    fi
     # Ensure network mount base directory exists
     mkdir -p /mnt/rsplayer
     chown rsplayer /mnt/rsplayer

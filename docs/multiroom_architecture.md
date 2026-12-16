@@ -102,6 +102,17 @@ The persistence/cooldown/warmup complexity exists because of real hardware: with
 - **Track end** → the session drops only *after* the leader's ring drains, and the follower's channel disconnect makes its sink **drain** (play the scheduled tail) — both sides finish together. Stop, by contrast, **flushes** (immediate). This drain-vs-flush distinction is why `SyncSink` has both `join()` and `stop()`.
 - **Mid-track join**, two cooperating mechanisms: (1) when the *first* follower joins during playback, the decode loop starts a session at the current position with `epoch = now + playback_lag` — no prefill and no local interruption, because the leader's ring backlog already provides the scheduling headroom; (2) session metadata (`SessionInfo`) rides inside **every** broadcast chunk, so any *additional* follower (or one recovering from lag) picks an already-running session up at the next chunk.
 
+### Bluetooth input in a group
+
+A phone that plays over Bluetooth ([Bluetooth Input](bluetooth.md)) is an external input of one room, like a receiver plugin ([Plugins Architecture](plugins_architecture.md)). Its audio never enters the tee: it comes from the input's `LiveSink`, not from the decode loop, so it is never sent to followers. `ExternalInputs` applies the rules for every input, and `server/src/bluetooth_input/service.rs` adds the phone's side:
+
+- **Leader or ungrouped room**: the phone plays as in a room without multiroom. When it takes charge, local playback pauses, so a leader's session ends and its followers fall silent. The phone's audio stays in this room.
+- **Follower room**: the leader owns the output, and `ExternalInputs` refuses the phone. It is paused (AVRCP), its audio is dropped, and the UI gets a notification ("This room plays in a multiroom group. Leave the group to play from the phone.").
+- **Joining a group**: the follower claims the output (`PlayerService::claim_output`), so the phone yields: it is paused, and its output is closed before the follower's `SyncSink` opens the device.
+- **Leaving the group**: a phone that still streams and reports playing takes over again after 2 s.
+
+Why not stream the phone to the group: the input's `LiveSink` follows the phone's clock and the tee assumes the leader's decode loop. Both are buffers that correct drift, so chaining them would need the leader to pace the phone's audio to its own timeline first. That is left for later.
+
 ## Fan-out and Backpressure
 
 The playback thread must never block on the network: `SyncTee` sends via `try_send` into a bounded channel; on overflow chunks are dropped (timeline unaffected — see `first_frame`). The ingestion task republishes on a `tokio::broadcast` (cap 512); each follower's writer task subscribes. A slow follower lags its own receiver and gets a gap; repeated lag is its problem alone — nothing propagates back to local playback or other followers.
