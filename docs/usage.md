@@ -277,9 +277,13 @@ Configure RSPlayer settings. For detailed configuration options, see the [Config
 | DSP Equalizer | Parametric EQ, presets, CamillaDSP import |
 | Music Library | Music directories, network storage |
 | Multiroom | Synchronized playback across devices |
+| Subsonic API | Let Subsonic apps browse and stream the library (not on Android) |
+| Bluetooth Input | Play from phones like a Bluetooth speaker: on/off, pairing window, codecs (beta, Linux server only) |
+| Plugins | Installed plugins such as Spotify Connect: state, on/off, their own settings (not on Android) |
 | Scrobbling | ListenBrainz (token, server URL, test) and Last.fm (own API key + secret, connect/disconnect), both off by default |
 | Podcasts | Search directory (Apple Podcasts / Podcast Index + API key / None), feed refresh interval, episodes kept per show, played threshold |
 | Hardware | USB command channel, power control |
+| Sleep timer | What else happens when the timer ends: power off over the firmware control channel, or shut down the system |
 | System | Restart, shutdown |
 
 ## Multiroom Playback

@@ -23,6 +23,7 @@ permissions:
 jobs:
   deploy:
     runs-on: [self-hosted, rsplayer-docs]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:

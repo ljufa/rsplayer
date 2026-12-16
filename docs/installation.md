@@ -197,6 +197,11 @@ Then open `http://localhost:8000`. A ready-made [docker-compose.yaml](https://gi
 
 **S** = server, **D** = desktop app. macOS (Apple Silicon and Intel) and Windows (x86_64) have both a server binary and a desktop app. Android (ARM64 and ARMv7, Android 8.0+) has the desktop app as an APK.
 
+Optional features by platform:
+
+- **Bluetooth input** (beta): only the Linux server packages and release binaries, with BlueZ; in Docker only when the host's system D-Bus is mounted. See [Bluetooth Input](bluetooth.md#requirements).
+- **Plugins** such as Spotify Connect: Linux, macOS and Windows (server and desktop app), not Android. They are installed separately, see [Plugins](plugins.md#installing-a-plugin).
+
 Not supported yet: FreeBSD.
 
 ### Release file names

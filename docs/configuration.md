@@ -152,6 +152,15 @@ Lets phones and tablets play through RSPlayer like a Bluetooth speaker. In beta.
 - **Codecs:** The codecs offered to phones: aptX HD, aptX, Opus, AAC and SBC. aptX needs libfreeaptx, a C library (see [Requirements](bluetooth.md#requirements)). The other codecs are decoded in Rust. By default all of them except Opus, and aptX only if libfreeaptx is installed. With Opus offered next to other codecs, the Android phones tested switched codec about a second after a stream started in most setups, which interrupts the audio for about a second (see [Codecs](bluetooth.md#codecs)). The settings show a warning when it is on.
 - **Adapter:** `hci0` by default. Not in the settings page: set `bluetooth_settings.adapter` through the settings API to use another adapter, such as `hci1`.
 
+## Plugins
+
+Lists the installed plugins, such as Spotify Connect, with their state: **Running**, **Off**, **Failed** or **Cannot run**, and the reason when there is one. See the [Plugins](plugins.md) page for installing them. Not in the Android app.
+
+- **Enable plugins:** Turns all plugins on or off at once, without uninstalling them. On by default.
+- **A switch per plugin**, and the plugin's own settings (for Spotify: the name shown in the apps, quality and network options).
+
+Plugins read their settings when they start: changes apply after **Restart now**. `RSPLAYER_PLUGINS=off` in RSPlayer's environment (`/opt/rsplayer/env` for the service) keeps every plugin off whatever the settings say.
+
 ## Scrobbling
 
 Reports what you play to [ListenBrainz](https://listenbrainz.org) and/or [Last.fm](https://www.last.fm). Both are off by default and can be turned on separately; changes take effect right away.

@@ -1,26 +1,5 @@
 # Release Notes
 
-## Unreleased
-
-### New features
-
-#### Bluetooth input (beta)
-
-RSPlayer can now work as a Bluetooth speaker. Phones, tablets and computers connect to it and play through its audio output, with your EQ, volume control and visualizer. Turn it on in the settings under **Bluetooth Input** and restart RSPlayer. New phones pair after **Pair new phone** in the settings, for 3 minutes by default. Phones that paired once reconnect any time.
-
-- RSPlayer offers aptX HD, aptX, AAC and SBC, and Opus if you turn it on. SBC, AAC and Opus are decoded in Rust. aptX and aptX HD use libfreeaptx, a C library on the system. The deb and rpm packages now recommend it (`libfreeaptx0` on Debian, `libfreeaptx` on Fedora).
-- While a phone plays, the player page shows "Playing from" the phone with its track, position and codec, as for Spotify. Play/pause and previous/next in RSPlayer control the phone, and the phone's volume buttons and RSPlayer's volume move together.
-- Starting anything in RSPlayer pauses the phone and plays it instead. Pressing play on the phone takes over again.
-- The audio is a fraction of a second late: a buffer for gaps in the radio link, plus the audio device's own buffer. That makes 0.37 seconds on a Raspberry Pi 3B+ with a HiFiBerry Digi, less on audio devices with a shorter period. RSPlayer plays the phone's audio up to 0.3 % faster or slower, inaudibly, so the delay stays the same however long the phone plays. With BlueZ 5.79 or newer the phone is told the delay, so phones that use it can keep videos in sync.
-- Songs from a phone are never scrobbled, liked or counted as plays.
-
-Bluetooth input is in beta. It is available in the Linux server packages (deb, rpm, Arch) and the Linux release binaries, with BlueZ. The desktop app, Android, macOS and Windows don't have it. Any other Bluetooth audio receiver on the same machine, such as BlueALSA or the Bluetooth support of PipeWire or PulseAudio, has to be turned off. The packages add the `rsplayer` user to the `bluetooth` group. Without BlueZ or an adapter, RSPlayer and local playback run as before: Bluetooth input starts once both are there, and again after a restart of `bluetoothd`. Each missing part is reported in the log and the settings. See [Bluetooth Input](bluetooth.md) for the setup and the limits.
-
-### Fixes
-
-- Some output devices default to a sample format RSPlayer could not write, for example 24-bit on a HiFiBerry Digi. They failed with "Unsupported sample format". Now RSPlayer picks another format the device supports.
-- Devices that offer 24-bit but not 32-bit samples now get 24-bit output instead of 16-bit, so 24-bit sources keep their full resolution.
-
 ## v6.0.0 (2026-12-15)
 
 ### New features
@@ -39,6 +18,18 @@ With the Spotify plugin, RSPlayer shows up as a speaker in the Spotify apps on y
 
 Your queue stays where it was: playing something in RSPlayer (a queue song, a radio station, Back to queue) pauses Spotify, and pressing play in the Spotify app takes over again. Spotify tracks are not scrobbled by RSPlayer (Spotify does that itself) and do not count as plays in your library. A room that follows a multiroom group does not play Spotify. The plugin is built on [librespot](https://github.com/librespot-org/librespot); the login is saved, so RSPlayer stays in the app's device list after a restart.
 
+#### Bluetooth input (beta)
+
+RSPlayer can now work as a Bluetooth speaker. Phones, tablets and computers connect to it and play through its audio output, with your EQ, volume control and visualizer. Turn it on in the settings under **Bluetooth Input** and restart RSPlayer. New phones pair after **Pair new phone** in the settings, for 3 minutes by default. Phones that paired once reconnect any time.
+
+- RSPlayer offers aptX HD, aptX, AAC and SBC, and Opus if you turn it on. SBC, AAC and Opus are decoded in Rust. aptX and aptX HD use libfreeaptx, a C library on the system. The deb and rpm packages now recommend it (`libfreeaptx0` on Debian, `libfreeaptx` on Fedora).
+- While a phone plays, the player page shows "Playing from" the phone with its track, position and codec, as for Spotify. Play/pause and previous/next in RSPlayer control the phone, and the phone's volume buttons and RSPlayer's volume move together.
+- Starting anything in RSPlayer pauses the phone and plays it instead. Pressing play on the phone takes over again.
+- The audio is a fraction of a second late: a buffer for gaps in the radio link, plus the audio device's own buffer. That makes 0.37 seconds on a Raspberry Pi 3B+ with a HiFiBerry Digi, less on audio devices with a shorter period. RSPlayer plays the phone's audio up to 0.3 % faster or slower, inaudibly, so the delay stays the same however long the phone plays. With BlueZ 5.79 or newer the phone is told the delay, so phones that use it can keep videos in sync.
+- Songs from a phone are never scrobbled, liked or counted as plays.
+
+Bluetooth input is in beta. It is available in the Linux server packages (deb, rpm, Arch) and the Linux release binaries, with BlueZ. The desktop app, Android, macOS and Windows don't have it. Any other Bluetooth audio receiver on the same machine, such as BlueALSA or the Bluetooth support of PipeWire or PulseAudio, has to be turned off. The packages add the `rsplayer` user to the `bluetooth` group. Without BlueZ or an adapter, RSPlayer and local playback run as before: Bluetooth input starts once both are there, and again after a restart of `bluetoothd`. Each missing part is reported in the log and the settings. See [Bluetooth Input](bluetooth.md) for the setup and the limits.
+
 ### For plugin developers
 
 - The plugin protocol (`rsplayer_plugin_api`) and a Rust SDK (`rsplayer_plugin_sdk`) are in this repository. Plugins receive player events, or act as receivers that play audio chosen elsewhere: they report the track, state, position and volume, and send PCM over a local connection that RSPlayer plays through its normal output path. See [Plugins Architecture](plugins_architecture.md).
@@ -53,6 +44,11 @@ When a song has no cover of its own, RSPlayer now finds one through [MusicBrainz
 As before, the lookup only runs while "Album art background and cover download" is on (off by default on Android), and it is made by the web interface in your browser or app. Coverage of very new or obscure releases can be lower than Last.fm's: such songs show no cover. Scrobbling to Last.fm is not affected.
 
 ### Fixes
+
+#### Output devices that default to 24-bit
+
+- Some output devices default to a sample format RSPlayer could not write, for example 24-bit on a HiFiBerry Digi. They failed with "Unsupported sample format". Now RSPlayer picks another format the device supports.
+- Devices that offer 24-bit but not 32-bit samples now get 24-bit output instead of 16-bit, so 24-bit sources keep their full resolution.
 
 #### Radio station covers no longer disappear
 

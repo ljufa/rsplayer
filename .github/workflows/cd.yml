@@ -52,6 +52,7 @@ jobs:
   build_ui:
     name: Build UI
     runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 20
     container:
       image: ghcr.io/${{ github.repository_owner }}/rsplayer-builder:latest
       credentials:
@@ -93,6 +94,7 @@ jobs:
     name: Release Backend
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || contains(fromJSON('["arm-unknown-linux-gnueabihf","armv7-unknown-linux-gnueabihf","aarch64-unknown-linux-gnu","x86_64-unknown-linux-gnu","riscv64gc-unknown-linux-gnu"]'), inputs.target) }}
     runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 45
     container:
       image: ghcr.io/${{ github.repository_owner }}/rsplayer-builder:latest
       credentials:
@@ -152,6 +154,7 @@ jobs:
     name: Build Desktop (deb+rpm+arch tgz)
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'desktop-x86_64' }}
     runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 60
     container:
       image: ghcr.io/${{ github.repository_owner }}/rsplayer-builder:latest
       credentials:
@@ -191,6 +194,7 @@ jobs:
     # carries the arm64 WebKitGTK dev libs), then tauri bundles the binaries
     # into deb/rpm here in the builder container.
     runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 60
     container:
       image: ghcr.io/${{ github.repository_owner }}/rsplayer-builder:latest
       credentials:
@@ -237,6 +241,7 @@ jobs:
     # target only drops its own arch (render-pkgbuild.sh skips missing tgz).
     if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || inputs.target == 'all') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     container: archlinux:latest
     steps:
       - uses: actions/checkout@v7
@@ -281,6 +286,7 @@ jobs:
     # are not available inside the self-hosted builder container. snapcraft
     # builds for the runner's own architecture, so arm64 uses a native runner.
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -329,6 +335,7 @@ jobs:
     # flatpak-builder builds for the runner's own architecture (emulating
     # aarch64 would take hours for the Rust build), so arm64 uses a native runner.
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -398,6 +405,7 @@ jobs:
         include: ${{ fromJSON((github.event_name == 'workflow_dispatch' && inputs.target == 'macos-aarch64' && '[{"platform":"macos-15","rust_target":"aarch64-apple-darwin","bin_suffix":"darwin_arm64"}]') || (github.event_name == 'workflow_dispatch' && inputs.target == 'macos-x86_64' && '[{"platform":"macos-15-intel","rust_target":"x86_64-apple-darwin","bin_suffix":"darwin_amd64"}]') || '[{"platform":"macos-15","rust_target":"aarch64-apple-darwin","bin_suffix":"darwin_arm64"},{"platform":"macos-15-intel","rust_target":"x86_64-apple-darwin","bin_suffix":"darwin_amd64"}]') }}
 
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
 
@@ -448,11 +456,51 @@ jobs:
           path: pkg/*
           if-no-files-found: error
 
+  # The Windows and Android builds run on self-hosted machines that may be off.
+  # A job for an offline self-hosted runner waits in the queue for up to 24
+  # hours (`timeout-minutes` only counts time a job runs), and "Create release"
+  # waits with it. These jobs wait at most 10 minutes for the runner and fail
+  # otherwise: the build is skipped and the release goes out without it.
+  # Listing runners needs the RUNNERS_READ_TOKEN secret (fine-grained PAT,
+  # this repository, "Administration: Read-only"). Without it they only warn.
+  wait_windows_runner:
+    name: Wait for the Windows runner
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'windows' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Wait up to 10 minutes for an online runner
+        run: bash .github/scripts/wait-for-runner.sh self-hosted windows x64
+        env:
+          GH_TOKEN: ${{ secrets.RUNNERS_READ_TOKEN }}
+          REPO: ${{ github.repository }}
+          WAIT_MINUTES: 10
+
+  wait_android_runner:
+    name: Wait for the Android runner
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'android' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Wait up to 10 minutes for an online runner
+        run: bash .github/scripts/wait-for-runner.sh self-hosted linux x64 android
+        env:
+          GH_TOKEN: ${{ secrets.RUNNERS_READ_TOKEN }}
+          REPO: ${{ github.repository }}
+          WAIT_MINUTES: 10
+
   build_desktop_windows:
-    needs: build_ui
+    needs: [build_ui, wait_windows_runner]
     name: Build Windows (headless exe + NSIS installer)
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'windows' }}
     runs-on: [self-hosted, windows, x64]
+    timeout-minutes: 90
     # ASIO output is linked into every Windows build. bindgen (via asio-sys)
     # needs libclang. This runner is self-hosted, so LLVM, Rust (rustup), the
     # MSVC C++ Build Tools and Git must be pre-installed on the machine — see
@@ -537,6 +585,7 @@ jobs:
 
   build_android:
     name: Build Android (APK)
+    needs: wait_android_runner
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.target == 'all' || inputs.target == 'android' }}
     # The SDK/NDK, JDK and the pinned Rust/dx/tauri-cli toolchain all live in the image built
     # from docker/Dockerfile.android, so the runner itself needs nothing but Docker. That image
@@ -550,6 +599,7 @@ jobs:
     # disk for a 5.5 GB image plus a three-ABI build nor (necessarily) a uid-1000 runner user —
     # the image builds as `vagrant`, uid 1000, and has to write the bind-mounted workspace.
     runs-on: [self-hosted, linux, x64, android]
+    timeout-minutes: 75
     container:
       image: ghcr.io/${{ github.repository_owner }}/rsplayer-android-builder:latest
       credentials:
@@ -615,6 +665,7 @@ jobs:
     needs: [build_backend, build_desktop_macos, build_desktop_linux, build_desktop_linux_arm64, build_arch_pkgs, build_desktop_windows, build_snap, build_flatpak, build_android]
     name: Create release
     runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 30
     steps:
       # All artifacts already carry their final release asset names
       - name: Download all artifacts

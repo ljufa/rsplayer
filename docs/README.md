@@ -115,8 +115,6 @@ See the [Configuration](configuration.md) page for hardware integration details.
 - **Music Recommendations**: Suggest similar tracks or artists based on listening history or current playback.
 - **Generate Missing Album Cover Image**: Auto-generate album art using the album name.
 - **MPD protocol support**: Compatibility with MPD clients.
-- **Subsonic protocol support**: Compatibility with Subsonic clients.
-- **Community plugin framework**: Extensible architecture for third-party plugins. Since 6.0.0, with a Spotify Connect plugin: see [Plugins](plugins.md).
 - **Improved playlist management**: Create/modify/delete items and playlists from everywhere.
 - **Scheduled music library scans**: Define an automatic library scan interval (or cron).
 - **Built-in NFS, SMB and S3 clients**: Scan and play a music library straight from network shares or S3-compatible storage, without mounting them in the OS — so remote libraries also work on Android, macOS, Windows, Snap and Flatpak.

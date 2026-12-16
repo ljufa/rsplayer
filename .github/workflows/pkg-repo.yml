@@ -51,6 +51,7 @@ jobs:
   publish:
     name: Publish to deb/rpm repo
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       # Only needed for the static PKGS/pkg-repo files and update-repo.sh.
       - uses: actions/checkout@v7

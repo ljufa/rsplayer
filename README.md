@@ -32,6 +32,7 @@ https://github.com/user-attachments/assets/7cf6ef93-2251-4f85-a1cb-be5865a257d5
 - Optional scrobbling to ListenBrainz (or a self-hosted, compatible server) and Last.fm
 - Visualizer, synchronized lyrics, sleep timer, library browsing, dynamic playlists
 - Subsonic-compatible API: browse and stream your library from Subsonic apps (Symfonium, DSub, Amperfy, ...)
+- Plugins for services outside the core, starting with Spotify Connect: RSPlayer shows up as a speaker in the Spotify apps (Premium needed)
 - Bluetooth input (beta, Linux server): phones play through RSPlayer like a Bluetooth speaker (aptX HD, aptX, AAC, SBC, Opus), controlled from the web UI
 - SMB/NFS network share mounting, Home Assistant integration, DIY hardware control
 

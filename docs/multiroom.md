@@ -72,6 +72,7 @@ While a device is a grouped follower:
 - Its own transport controls (play/pause/next/seek) are disabled; commands go through the leader.
 - **Volume stays local**: each room keeps its own volume control, and its own DSP/EQ settings apply to the received stream — per-room correction works as usual.
 - The current song and progress from the leader are mirrored in the follower's UI.
+- It does not play Spotify ([Plugins](plugins.md)) or a phone over Bluetooth ([Bluetooth Input](bluetooth.md)): a phone that starts streaming to it is paused with a notification. Joining a group pauses whatever plays from Spotify or a phone in that room.
 
 ![Follower player page with the group banner](/_assets/multiroom_player_follower.png)
 
@@ -126,6 +127,7 @@ In practice, rooms align to **single-digit milliseconds** and stay locked for ar
 
 ## Limitations
 
+- **Spotify and Bluetooth input are not streamed** to the group: on the leader they play in the leader's room only.
 - **DSD tracks are not streamed** to the group — they play on the leader only (DSD bitstreams can't pass the PCM processing chain).
 - **No gapless playback while grouped**: each track starts a new synchronized session, adding a sync-buffer-sized pause between tracks.
 - **Radio streams** work, but a network stall on the leader is heard as the same brief silence in every room.

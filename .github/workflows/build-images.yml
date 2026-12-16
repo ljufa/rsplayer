@@ -36,6 +36,7 @@ jobs:
   builder:
     name: Build builder image
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.image == 'all' || github.event.inputs.image == 'builder' }}
     steps:
       - uses: actions/checkout@v7
@@ -60,6 +61,7 @@ jobs:
   cross-armv6:
     name: Cross image armv6
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.image == 'all' || github.event.inputs.image == 'cross-linux' || github.event.inputs.image == 'cross-armv6' }}
     steps:
       - uses: actions/checkout@v7
@@ -84,6 +86,7 @@ jobs:
   cross-aarch64:
     name: Cross image aarch64
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.image == 'all' || github.event.inputs.image == 'cross-linux' || github.event.inputs.image == 'cross-aarch64' }}
     steps:
       - uses: actions/checkout@v7
@@ -108,6 +111,7 @@ jobs:
   cross-armv7:
     name: Cross image armv7
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.image == 'all' || github.event.inputs.image == 'cross-linux' || github.event.inputs.image == 'cross-armv7' }}
     steps:
       - uses: actions/checkout@v7
@@ -132,6 +136,7 @@ jobs:
   cross-x86_64:
     name: Cross image x86_64
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.image == 'all' || github.event.inputs.image == 'cross-linux' || github.event.inputs.image == 'cross-x86_64' }}
     steps:
       - uses: actions/checkout@v7
@@ -156,6 +161,7 @@ jobs:
   cross-riscv64:
     name: Cross image riscv64
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.image == 'all' || github.event.inputs.image == 'cross-linux' || github.event.inputs.image == 'cross-riscv64' }}
     steps:
       - uses: actions/checkout@v7
@@ -185,6 +191,7 @@ jobs:
     # the versions pinned in crates/desktop/android-build-env.sh.
     name: Android builder image
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.image == 'all' || github.event.inputs.image == 'android-builder' }}
     steps:
       - uses: actions/checkout@v7

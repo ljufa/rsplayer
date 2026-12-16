@@ -34,6 +34,7 @@ jobs:
   publish:
     name: Publish to flatpak repo
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       # Only needed for the static PKGS/flatpak files copied into the repo.
       - uses: actions/checkout@v7
