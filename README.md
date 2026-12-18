@@ -32,7 +32,7 @@ https://github.com/user-attachments/assets/7cf6ef93-2251-4f85-a1cb-be5865a257d5
 - Optional scrobbling to ListenBrainz (or a self-hosted, compatible server) and Last.fm
 - Visualizer, synchronized lyrics, sleep timer, library browsing, dynamic playlists
 - Subsonic-compatible API: browse and stream your library from Subsonic apps (Symfonium, DSub, Amperfy, ...)
-- Plugins for services outside the core, starting with Spotify Connect: RSPlayer shows up as a speaker in the Spotify apps (Premium needed)
+- [Plugins](#plugins) for services outside the core, starting with Spotify Connect: RSPlayer shows up as a speaker in the Spotify apps (Premium needed)
 - Bluetooth input (beta, Linux server): phones play through RSPlayer like a Bluetooth speaker (aptX HD, aptX, AAC, SBC, Opus), controlled from the web UI
 - SMB/NFS network share mounting, Home Assistant integration, DIY hardware control
 
@@ -150,6 +150,32 @@ volumes:
 </details>
 
 **Next steps:** [configuration](https://docs.rsplayer.de/#/configuration) · [usage guide](https://docs.rsplayer.de/#/usage) · [troubleshooting](https://docs.rsplayer.de/#/troubleshooting)
+
+## Plugins
+
+Plugins add services such as Spotify Connect without making them part of RSPlayer. They are separate programs from the [rsplayer_plugins](https://github.com/ljufa/rsplayer_plugins) repository, with their own releases, and need RSPlayer 6.0.0 or newer. RSPlayer never downloads plugins by itself: you install the ones you want.
+
+### Spotify Connect
+
+RSPlayer shows up as a speaker in the Spotify apps on your network. **Spotify Premium is needed.**
+
+If RSPlayer came from `install.sh` or the package repository (server or desktop deb/rpm), install the plugin the same way:
+
+```bash
+sudo apt install rsplayer-plugin-spotify   # Debian, Ubuntu, Raspberry Pi OS
+sudo dnf install rsplayer-plugin-spotify   # Fedora
+```
+
+The package restarts the RSPlayer service; restart the desktop app yourself. Then open a Spotify app (phone, desktop or web), pick **RSPlayer** in the device list, and play. RSPlayer's output, EQ and volume apply, and its buttons control Spotify.
+
+Other ways to install:
+
+- **deb/rpm files** from the [plugin releases](https://github.com/ljufa/rsplayer_plugins/releases) (x86_64, arm64, 32-bit Raspberry Pi): `sudo apt install ./rsplayer-plugin-spotify_<version>_<arch>.deb`
+- **Archives** (Docker, Flatpak, Snap, anything else): unpack `spotify-<version>-<target>.tar.gz` into the `plugins` folder of RSPlayer's data directory (`/opt/rsplayer/plugins` for the server) and restart RSPlayer
+
+If the Spotify app does not list RSPlayer, allow mDNS (UDP 5353) and TCP port 43210 in the firewall. Settings → Plugins turns plugins on or off and holds their settings. More in the [plugins guide](https://docs.rsplayer.de/#/plugins).
+
+> A plugin runs with RSPlayer's permissions: install only plugins you trust.
 
 ## Home Assistant & DIY hardware
 
