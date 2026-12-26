@@ -14,7 +14,8 @@ copyright = "2026, Dragan Ljubojevic <dragan.ljubojevic@gmail.com>"
 suggests = "nfs-common (>= 1:1.3.4-6), cifs-utils (>= 2:6.9-1), bluez"
 # aptX / aptX HD for Bluetooth input, loaded at runtime. Without it phones get AAC or SBC.
 recommends = "libfreeaptx0"
-depends = "libasound2 (>= 1.2.4-1.1)"
+# polkitd: lets the rsplayer user power off / reboot from the web UI.
+depends = "libasound2 (>= 1.2.4-1.1), polkitd | policykit-1"
 section = "Sound"
 priority = "optional"
 # keep deb version identical to the crate version (no "-1" revision suffix),
@@ -129,6 +130,8 @@ shadow-utils = "*"
 [package.metadata.generate-rpm.recommends]
 # aptX / aptX HD for Bluetooth input (loaded at runtime)
 libfreeaptx = "*"
+# lets the rsplayer user power off / reboot from the web UI
+polkit = "*"
 
 [package.metadata.generate-rpm.suggests]
 nfs-utils = "*"

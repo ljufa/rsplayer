@@ -771,6 +771,11 @@ impl PlayerService {
                                 g
                             }
                         };
+                        // Keep boosts below clipping where the file has peak tags.
+                        let gain = gain.map(|g| match rsp_settings.loudness_normalization_source {
+                            NormalizationSource::FileTagsAlbum => song.limit_album_gain(g),
+                            _ => song.limit_track_gain(g),
+                        });
                         if gain.is_none() {
                             debug!("Normalization: no gain available for '{}', skipping normalization", song.file);
                         }

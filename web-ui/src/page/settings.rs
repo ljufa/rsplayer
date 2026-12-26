@@ -698,17 +698,23 @@ pub fn SettingsPage() -> Element {
                     }
                     if settings.read().rs_player_settings.loudness_normalization_enabled {
                         div { class: "mt-3 space-y-3",
-                            NumberInput {
-                                label: "Target LUFS",
-                                value: settings.read().rs_player_settings.loudness_normalization_target_lufs.to_string(),
-                                min: "-40",
-                                max: "0",
-                                onchange: move |v: String| {
-                                    if let Ok(n) = v.parse::<f64>() {
-                                        settings.write().rs_player_settings.loudness_normalization_target_lufs = n;
-                                        auto_save_restart();
-                                    }
-                                },
+                            // Gains from file tags are used as they are, without the target.
+                            if matches!(
+                                settings.read().rs_player_settings.loudness_normalization_source,
+                                NormalizationSource::Auto | NormalizationSource::Calculated
+                            ) {
+                                NumberInput {
+                                    label: "Target LUFS",
+                                    value: settings.read().rs_player_settings.loudness_normalization_target_lufs.to_string(),
+                                    min: "-40",
+                                    max: "0",
+                                    onchange: move |v: String| {
+                                        if let Ok(n) = v.parse::<f64>() {
+                                            settings.write().rs_player_settings.loudness_normalization_target_lufs = n;
+                                            auto_save_restart();
+                                        }
+                                    },
+                                }
                             }
                             div { class: "form-control",
                                 label { class: "label",

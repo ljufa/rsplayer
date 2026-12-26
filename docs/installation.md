@@ -17,6 +17,8 @@ RSPlayer comes in two variants:
 
 Works on Debian, Ubuntu, Raspberry Pi OS, Fedora, openSUSE and Arch, on x86_64, ARM64, ARMv7, ARMv6 (every Raspberry Pi) and RISC-V 64:
 
+The script needs `curl`, which minimal Debian installs do not have: `sudo apt install curl`.
+
 ```bash
 bash <(curl -s https://raw.githubusercontent.com/ljufa/rsplayer/main/install.sh)
 ```

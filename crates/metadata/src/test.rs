@@ -783,9 +783,9 @@ mod metadata {
         let ctx = TestContext::new();
         ctx.metadata_service.scan_music_dir(true, &ctx.sender);
         let song = ctx.song_repository.find_by_id("aa/aaa/music.flac").expect("song not found");
-        // R128_TRACK_GAIN=512 → 512/256 = +2.0 dB
+        // R128_TRACK_GAIN=512 → 512/256 = +2.0 dB at -23 LUFS, +7.0 dB at -18 LUFS
         let gain = song.file_tag_track_gain().expect("track gain should be present");
-        assert!((gain - 2.0).abs() < 0.001, "expected +2.0 dB, got {gain}");
+        assert!((gain - 7.0).abs() < 0.001, "expected +7.0 dB, got {gain}");
     }
 
     #[test]
@@ -793,9 +793,9 @@ mod metadata {
         let ctx = TestContext::new();
         ctx.metadata_service.scan_music_dir(true, &ctx.sender);
         let song = ctx.song_repository.find_by_id("aa/aaa/music.flac").expect("song not found");
-        // R128_ALBUM_GAIN=-256 → -256/256 = -1.0 dB
+        // R128_ALBUM_GAIN=-256 → -256/256 = -1.0 dB at -23 LUFS, +4.0 dB at -18 LUFS
         let gain = song.file_tag_album_gain().expect("album gain should be present");
-        assert!((gain - (-1.0)).abs() < 0.001, "expected -1.0 dB, got {gain}");
+        assert!((gain - 4.0).abs() < 0.001, "expected +4.0 dB, got {gain}");
     }
 
     #[test]

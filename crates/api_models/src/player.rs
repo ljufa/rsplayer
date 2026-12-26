@@ -126,17 +126,34 @@ impl Song {
     }
 
     /// Returns the track-level gain from `R128_TRACK_GAIN` or `REPLAYGAIN_TRACK_GAIN` tags.
-    /// The gain is in dB and should be applied directly (as-is), not adjusted to any target LUFS.
+    /// The gain is in dB relative to the `ReplayGain` reference (-18 LUFS), whichever tag it
+    /// comes from. It is not adjusted to the target LUFS setting.
     #[must_use]
     pub fn file_tag_track_gain(&self) -> Option<f64> {
         parse_r128_gain(&self.tags, "R128_TRACK_GAIN").or_else(|| parse_replaygain(&self.tags, "REPLAYGAIN_TRACK_GAIN"))
     }
 
     /// Returns the album-level gain from `R128_ALBUM_GAIN` or `REPLAYGAIN_ALBUM_GAIN` tags.
-    /// The gain is in dB and should be applied directly (as-is), not adjusted to any target LUFS.
+    /// Same reference level as [`Self::file_tag_track_gain`].
     #[must_use]
     pub fn file_tag_album_gain(&self) -> Option<f64> {
         parse_r128_gain(&self.tags, "R128_ALBUM_GAIN").or_else(|| parse_replaygain(&self.tags, "REPLAYGAIN_ALBUM_GAIN"))
+    }
+
+    /// Lowers a positive track gain so the track's peak (`REPLAYGAIN_TRACK_PEAK`) stays within
+    /// full scale. Cuts, and songs without a peak tag, are returned unchanged.
+    #[must_use]
+    pub fn limit_track_gain(&self, gain_db: f64) -> f64 {
+        limit_gain_to_peak(gain_db, parse_peak(&self.tags, "REPLAYGAIN_TRACK_PEAK"))
+    }
+
+    /// Like [`Self::limit_track_gain`], but for an album gain: uses the album peak, so all tracks
+    /// of the album are limited alike, and the track peak only when there is no album peak.
+    #[must_use]
+    pub fn limit_album_gain(&self, gain_db: f64) -> f64 {
+        let peak = parse_peak(&self.tags, "REPLAYGAIN_ALBUM_PEAK")
+            .or_else(|| parse_peak(&self.tags, "REPLAYGAIN_TRACK_PEAK"));
+        limit_gain_to_peak(gain_db, peak)
     }
 
     #[must_use]
@@ -179,10 +196,14 @@ impl Song {
     }
 }
 
-/// Parse an EBU R128 gain tag stored as a Q7.8 fixed-point integer string (e.g. `"256"` → 1.0 dB).
+/// `R128_*_GAIN` tags are relative to -23 LUFS (RFC 7845), `ReplayGain` tags to -18 LUFS.
+const R128_TO_REPLAYGAIN_DB: f64 = 5.0;
+
+/// Parse an EBU R128 gain tag, stored as a Q7.8 fixed-point integer string, and convert it to the
+/// `ReplayGain` reference level (e.g. `"256"` → 1.0 dB at -23 LUFS → 6.0 dB).
 fn parse_r128_gain(tags: &HashMap<String, String>, key: &str) -> Option<f64> {
     let value = tags.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| v)?;
-    value.trim().parse::<i32>().ok().map(|n| f64::from(n) / 256.0)
+    value.trim().parse::<i32>().ok().map(|n| f64::from(n) / 256.0 + R128_TO_REPLAYGAIN_DB)
 }
 
 /// Parse a `ReplayGain` text tag (e.g. `"+2.35 dB"`, `"-1.23 dB"`, or `"2.35"`).
@@ -194,6 +215,18 @@ fn parse_replaygain(tags: &HashMap<String, String>, key: &str) -> Option<f64> {
         .trim()
         .parse::<f64>()
         .ok()
+}
+
+/// Parse a `ReplayGain` peak tag: linear, 1.0 = full scale.
+fn parse_peak(tags: &HashMap<String, String>, key: &str) -> Option<f64> {
+    parse_replaygain(tags, key).filter(|p| p.is_finite() && *p > 0.0)
+}
+
+fn limit_gain_to_peak(gain_db: f64, peak: Option<f64>) -> f64 {
+    match peak {
+        Some(peak) if gain_db > 0.0 => gain_db.min((-20.0 * peak.log10()).max(0.0)),
+        _ => gain_db,
+    }
 }
 
 /// Whether a `Song.tags` key holds lyrics: `Lyrics` (the scanner's name for
@@ -289,26 +322,26 @@ mod tests {
 
     #[test]
     fn r128_track_gain_positive() {
-        // 512 / 256 = +2.0 dB
+        // 512 / 256 = +2.0 dB at -23 LUFS, +7.0 dB at -18 LUFS
         let song = song_with_tags(&[("R128_TRACK_GAIN", "512")]);
         let gain = song.file_tag_track_gain().unwrap();
-        assert!((gain - 2.0).abs() < 1e-9);
+        assert!((gain - 7.0).abs() < 1e-9);
     }
 
     #[test]
     fn r128_track_gain_negative() {
-        // -256 / 256 = -1.0 dB
+        // -256 / 256 = -1.0 dB at -23 LUFS, +4.0 dB at -18 LUFS
         let song = song_with_tags(&[("R128_TRACK_GAIN", "-256")]);
         let gain = song.file_tag_track_gain().unwrap();
-        assert!((gain - (-1.0)).abs() < 1e-9);
+        assert!((gain - 4.0).abs() < 1e-9);
     }
 
     #[test]
     fn r128_album_gain_parsed() {
-        // -256 / 256 = -1.0 dB
+        // -256 / 256 = -1.0 dB at -23 LUFS, +4.0 dB at -18 LUFS
         let song = song_with_tags(&[("R128_ALBUM_GAIN", "-256")]);
         let gain = song.file_tag_album_gain().unwrap();
-        assert!((gain - (-1.0)).abs() < 1e-9);
+        assert!((gain - 4.0).abs() < 1e-9);
     }
 
     #[test]
@@ -322,21 +355,53 @@ mod tests {
     #[test]
     fn r128_takes_priority_over_replaygain_for_track() {
         let song = song_with_tags(&[
-            ("R128_TRACK_GAIN", "256"), // +1.0 dB
+            ("R128_TRACK_GAIN", "256"), // +1.0 dB at -23 LUFS
             ("REPLAYGAIN_TRACK_GAIN", "+5.00 dB"),
         ]);
         let gain = song.file_tag_track_gain().unwrap();
-        assert!((gain - 1.0).abs() < 1e-9, "R128 should take priority, got {gain}");
+        assert!((gain - 6.0).abs() < 1e-9, "R128 should take priority, got {gain}");
     }
 
     #[test]
     fn r128_takes_priority_over_replaygain_for_album() {
         let song = song_with_tags(&[
-            ("R128_ALBUM_GAIN", "-256"), // -1.0 dB
+            ("R128_ALBUM_GAIN", "-256"), // -1.0 dB at -23 LUFS
             ("REPLAYGAIN_ALBUM_GAIN", "+5.00 dB"),
         ]);
         let gain = song.file_tag_album_gain().unwrap();
-        assert!((gain - (-1.0)).abs() < 1e-9, "R128 should take priority, got {gain}");
+        assert!((gain - 4.0).abs() < 1e-9, "R128 should take priority, got {gain}");
+    }
+
+    // --- Peak limiting ---
+
+    #[test]
+    fn boost_is_limited_by_the_peak() {
+        // A peak of 0.5 leaves 6.02 dB of headroom.
+        let song = song_with_tags(&[("REPLAYGAIN_TRACK_PEAK", "0.500000")]);
+        assert!((song.limit_track_gain(9.0) - 6.0206).abs() < 1e-3);
+        assert!((song.limit_track_gain(3.0) - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn peak_never_changes_a_cut_or_turns_a_boost_into_one() {
+        let song = song_with_tags(&[("REPLAYGAIN_TRACK_PEAK", "1.2")]);
+        assert!((song.limit_track_gain(-4.0) - (-4.0)).abs() < 1e-9);
+        assert!(song.limit_track_gain(4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn missing_or_unusable_peak_leaves_the_gain() {
+        for tags in [&[][..], &[("REPLAYGAIN_TRACK_PEAK", "0.0")], &[("REPLAYGAIN_TRACK_PEAK", "x")]] {
+            assert!((song_with_tags(tags).limit_track_gain(4.0) - 4.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn album_gain_uses_the_album_peak_then_the_track_peak() {
+        let both = song_with_tags(&[("REPLAYGAIN_ALBUM_PEAK", "1.0"), ("REPLAYGAIN_TRACK_PEAK", "0.5")]);
+        assert!(both.limit_album_gain(4.0).abs() < 1e-9);
+        let track_only = song_with_tags(&[("REPLAYGAIN_TRACK_PEAK", "0.5")]);
+        assert!((track_only.limit_album_gain(9.0) - 6.0206).abs() < 1e-3);
     }
 
     // --- Track vs album independence ---

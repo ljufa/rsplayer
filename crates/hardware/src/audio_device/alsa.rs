@@ -13,7 +13,7 @@ use alsa::pcm::State;
 use anyhow::Result;
 use api_models::common::{AudioCard, CardMixer, PcmOutputDevice, Volume};
 use api_models::num_traits::ToPrimitive;
-use log::debug;
+use log::{debug, warn};
 
 use super::VolumeControlDevice;
 
@@ -137,8 +137,61 @@ impl AlsaPcmCard {
 }
 const ALSA_MIXER_STEP: u8 = 1;
 
+/// Top of the scale shown to clients when the mixer's own range does not fit
+/// a `u8` (some USB DACs have thousands of steps, or negative values).
+const SCALED_MAX: i64 = 100;
+
+/// The mixer's raw range as clients see it: unchanged if it fits, else 0-100.
+fn client_range(rmin: i64, rmax: i64) -> (u8, u8) {
+    match (u8::try_from(rmin), u8::try_from(rmax)) {
+        (Ok(min), Ok(max)) => (min, max),
+        _ => (0, SCALED_MAX as u8),
+    }
+}
+
+fn is_scaled(rmin: i64, rmax: i64) -> bool {
+    u8::try_from(rmin).is_err() || u8::try_from(rmax).is_err()
+}
+
+fn raw_to_client(raw: i64, rmin: i64, rmax: i64) -> u8 {
+    let raw = raw.clamp(rmin, rmax);
+    let level = if is_scaled(rmin, rmax) {
+        let range = (rmax - rmin).max(1);
+        ((raw - rmin) * SCALED_MAX + range / 2) / range
+    } else {
+        raw
+    };
+    level.to_u8().unwrap_or(0)
+}
+
+/// Levels above the range (a volume saved with another device) end at its top.
+fn client_to_raw(level: u8, rmin: i64, rmax: i64) -> i64 {
+    let level = i64::from(level);
+    if is_scaled(rmin, rmax) {
+        rmin + level.min(SCALED_MAX) * (rmax - rmin) / SCALED_MAX
+    } else {
+        level.clamp(rmin, rmax)
+    }
+}
+
+/// The mixer to control on the output device's card: the saved one, or the
+/// card's first mixer when none is saved or the saved one belongs to another
+/// card. The settings page shows that first mixer as selected, and with a
+/// single mixer (most USB DACs) the user has no way to pick it.
+pub fn select_mixer(card: Option<&AudioCard>, saved_name: Option<&str>) -> Option<CardMixer> {
+    let mixers = &card?.mixers;
+    mixers
+        .iter()
+        .find(|m| Some(m.name.as_str()) == saved_name)
+        .or_else(|| mixers.first())
+        .cloned()
+}
+
 impl AlsaMixer {
     pub fn new(card_idx: i32, mixer: Option<CardMixer>) -> Box<Self> {
+        if mixer.is_none() {
+            warn!("ALSA volume control: the output device (hw:{card_idx}) has no volume mixer, volume changes do nothing");
+        }
         let m = mixer.unwrap_or_default();
         Box::new(AlsaMixer {
             card_name: format!("hw:{card_idx}"),
@@ -181,12 +234,13 @@ impl VolumeControlDevice for AlsaMixer {
                     break;
                 }
             }
-            let old: i64 = selem.get_playback_volume(channel).unwrap();
+            let raw = selem.get_playback_volume(channel).unwrap_or(rmin);
+            let (min, max) = client_range(rmin, rmax);
             return Volume {
                 step: ALSA_MIXER_STEP,
-                min: rmin.to_u8().unwrap_or(0),
-                max: rmax.to_u8().unwrap_or(0),
-                current: old.to_u8().unwrap_or(0),
+                min,
+                max,
+                current: raw_to_client(raw, rmin, rmax),
             };
         }
         Volume::default()
@@ -197,18 +251,85 @@ impl VolumeControlDevice for AlsaMixer {
             && let Some(selem) = mixer.find_selem(&SelemId::new(&self.mixer_name, self.mixer_idx))
         {
             let (rmin, rmax) = selem.get_playback_volume_range();
+            let raw = client_to_raw(level, rmin, rmax);
             for c in SelemChannelId::all() {
-                if selem.has_playback_channel(*c) {
-                    selem.set_playback_volume(*c, level.to_i64().unwrap_or_default()).unwrap();
+                if selem.has_playback_channel(*c)
+                    && let Err(e) = selem.set_playback_volume(*c, raw)
+                {
+                    warn!("Failed to set ALSA mixer '{}' to {raw}: {e}", self.mixer_name);
                 }
             }
+            let (min, max) = client_range(rmin, rmax);
             return Volume {
                 step: ALSA_MIXER_STEP,
-                min: rmin.to_u8().unwrap_or_default(),
-                max: rmax.to_u8().unwrap_or_default(),
-                current: level,
+                min,
+                max,
+                current: raw_to_client(raw, rmin, rmax),
             };
         }
         Volume::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(mixers: &[&str]) -> AudioCard {
+        AudioCard {
+            id: "DAC".to_string(),
+            index: 1,
+            name: "DAC".to_string(),
+            description: String::new(),
+            pcm_devices: vec![],
+            mixers: mixers
+                .iter()
+                .map(|name| CardMixer {
+                    index: 0,
+                    name: (*name).to_string(),
+                    card_id: "DAC".to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    fn selected(mixers: &[&str], saved: Option<&str>) -> Option<String> {
+        select_mixer(Some(&card(mixers)), saved).map(|m| m.name)
+    }
+
+    #[test]
+    fn a_single_mixer_is_used_without_being_saved() {
+        assert_eq!(selected(&["PCM"], None).as_deref(), Some("PCM"));
+    }
+
+    #[test]
+    fn the_saved_mixer_wins_unless_it_is_from_another_card() {
+        assert_eq!(selected(&["Master", "PCM"], Some("PCM")).as_deref(), Some("PCM"));
+        assert_eq!(selected(&["PCM"], Some("Headphone")).as_deref(), Some("PCM"));
+    }
+
+    #[test]
+    fn small_ranges_are_passed_through_and_clamped() {
+        assert_eq!(client_range(0, 87), (0, 87));
+        assert_eq!(client_to_raw(50, 0, 87), 50);
+        assert_eq!(client_to_raw(255, 0, 87), 87);
+        assert_eq!(raw_to_client(50, 0, 87), 50);
+    }
+
+    #[test]
+    fn ranges_beyond_u8_are_scaled_to_percent() {
+        for (min, max) in [(0, 32_512), (-10_239, 400), (0, 256)] {
+            assert_eq!(client_range(min, max), (0, 100));
+            assert_eq!((client_to_raw(0, min, max), client_to_raw(100, min, max)), (min, max));
+            for level in 0..=100 {
+                assert_eq!(raw_to_client(client_to_raw(level, min, max), min, max), level);
+            }
+        }
+    }
+
+    #[test]
+    fn no_mixer_without_a_card_or_mixers() {
+        assert_eq!(selected(&[], Some("PCM")), None);
+        assert!(select_mixer(None, Some("PCM")).is_none());
     }
 }

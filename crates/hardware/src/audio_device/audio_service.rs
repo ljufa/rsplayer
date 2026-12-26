@@ -38,19 +38,13 @@ impl AudioInterfaceService {
         let (settings, card_index) = {
             let mut settings = settings;
             let cards = crate::audio_device::alsa::get_all_cards();
-            let card_index = cards
-                .iter()
-                .find(|c| c.id == settings.alsa_settings.output_device.card_id)
-                .map_or(0, |card| card.index);
-
-            if let Some(mixer_name) = &settings.volume_ctrl_settings.alsa_mixer_name {
-                for card in &cards {
-                    if let Some(mixer) = card.mixers.iter().find(|m| &m.name == mixer_name) {
-                        settings.volume_ctrl_settings.alsa_mixer = Some(mixer.clone());
-                        break;
-                    }
-                }
-            }
+            let card = cards.iter().find(|c| c.id == settings.alsa_settings.output_device.card_id);
+            let card_index = card.map_or(0, |card| card.index);
+            settings.volume_ctrl_settings.alsa_mixer = crate::audio_device::alsa::select_mixer(
+                // No device chosen yet: card 0, as above.
+                card.or_else(|| cards.iter().find(|c| c.index == 0)),
+                settings.volume_ctrl_settings.alsa_mixer_name.as_deref(),
+            );
             (settings, card_index)
         };
 

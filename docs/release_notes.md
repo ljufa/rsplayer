@@ -1,5 +1,33 @@
 # Release Notes
 
+## Unreleased
+
+### Improvements
+
+#### Loudness normalization no longer boosts tagged songs into clipping
+
+When a file has ReplayGain peak tags, a positive gain is now lowered where needed so that the peak stays within full scale. This applies to gains from file tags and to gains RSPlayer calculates. Files without peak tags get the full gain, as before.
+
+### Fixes
+
+#### Shut down and restart from the web page on minimal systems
+
+On minimal installs such as Debian 13 without a desktop, "Shutdown" and "Restart system" did nothing. RSPlayer does not run as root and needs polkit for this, which such systems do not have. The deb package now installs it (`polkitd`), and the rpm package recommends it. If the system still refuses, the web page shows an error instead of staying silent. On an existing install, `sudo apt install polkitd` is enough.
+
+#### ALSA volume control with USB DACs
+
+- With volume control set to ALSA, the settings page showed the device's first mixer as selected, but it was only used after picking another one. Devices with a single mixer, such as many USB DACs, therefore stayed at full volume. The first mixer is now used until you pick another.
+- A mixer picked for one device is no longer looked up on other devices.
+- Mixers with more than 255 steps or negative values now show a volume from 0 to 100. Their volume could not be set before.
+
+#### Files with R128 gain tags played 5 dB too quiet
+
+`R128_TRACK_GAIN` and `R128_ALBUM_GAIN` tags, mostly found in Opus files, are defined relative to -23 LUFS, while ReplayGain tags normally use -18 LUFS. RSPlayer applied both unchanged, so songs with R128 tags played 5 dB quieter than the rest. They now play at the same level. No rescan is needed.
+
+#### Target LUFS is shown only when it is used
+
+The "Target LUFS" setting is now hidden when the normalization source is FileTagsTrack or FileTagsAlbum, because gains from file tags do not use it.
+
 ## v6.0.0 (2026-12-15)
 
 ### New features

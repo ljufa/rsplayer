@@ -435,9 +435,9 @@ pub enum NormalizationSource {
     /// Prefer file tags (track gain); fall back to `RSPlayer` EBU R128 calculated loudness.
     #[default]
     Auto,
-    /// Use `REPLAYGAIN_TRACK_GAIN` or `R128_TRACK_GAIN` from the file, applied as-is.
+    /// Use `REPLAYGAIN_TRACK_GAIN` or `R128_TRACK_GAIN` from the file; the target LUFS is not used.
     FileTagsTrack,
-    /// Use `REPLAYGAIN_ALBUM_GAIN` or `R128_ALBUM_GAIN` from the file, applied as-is.
+    /// Use `REPLAYGAIN_ALBUM_GAIN` or `R128_ALBUM_GAIN` from the file; the target LUFS is not used.
     FileTagsAlbum,
     /// Use `RSPlayer`'s own EBU R128 integrated loudness measurement (original behavior).
     Calculated,

@@ -19,6 +19,26 @@ fn system_actions_allowed(ctx: &SystemCommandContext) -> bool {
     true
 }
 
+/// Runs `poweroff`/`reboot` and tells the user when the system refuses. The
+/// service is not root, so logind asks polkit; without polkit it says no.
+#[cfg(target_os = "linux")]
+async fn run_power_command(ctx: &SystemCommandContext, program: &'static str, action: &str) {
+    let result = tokio::task::spawn_blocking(move || std::process::Command::new(program).output()).await;
+    let error = match result {
+        Ok(Ok(out)) if out.status.success() => return,
+        Ok(Ok(out)) => String::from_utf8_lossy(&out.stderr).trim().to_string(),
+        Ok(Err(e)) => format!("{program}: {e}"),
+        Err(e) => e.to_string(),
+    };
+    log::error!("{action} failed: {error}");
+    let hint = if std::path::Path::new("/usr/share/dbus-1/system-services/org.freedesktop.PolicyKit1.service").exists() {
+        "See the RSPlayer log for details."
+    } else {
+        "Install polkit (package \"polkitd\" on Debian) and try again."
+    };
+    ctx.send_event(StateChangeEvent::NotificationError(format!("{action} failed. {hint}")));
+}
+
 #[allow(clippy::too_many_lines)]
 pub async fn handle_system_command(cmd: SystemCommand, ctx: &SystemCommandContext) {
     match cmd {
@@ -86,7 +106,7 @@ pub async fn handle_system_command(cmd: SystemCommand, ctx: &SystemCommandContex
             info!("Shutting down system");
             #[cfg(target_os = "linux")]
             {
-                _ = std::process::Command::new("/usr/sbin/poweroff").spawn();
+                run_power_command(ctx, "/usr/sbin/poweroff", "Shutdown").await;
             }
             #[cfg(not(target_os = "linux"))]
             {
@@ -102,7 +122,7 @@ pub async fn handle_system_command(cmd: SystemCommand, ctx: &SystemCommandContex
             info!("Restarting system");
             #[cfg(target_os = "linux")]
             {
-                _ = std::process::Command::new("/usr/sbin/reboot").spawn();
+                run_power_command(ctx, "/usr/sbin/reboot", "Restart").await;
             }
             #[cfg(not(target_os = "linux"))]
             {
