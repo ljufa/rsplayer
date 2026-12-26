@@ -9,9 +9,9 @@ RSPlayer comes in two variants:
 
 | | Linux | macOS | Windows | Android |
 |---|---|---|---|---|
-| **Server** | [Install script](?id=linux-server) | [Download](?id=macos) | [Download](?id=windows) | — |
-| **Desktop app** | [Snap / Flatpak](?id=desktop-app-flatpak-and-snap) or [native package](?id=desktop-app-native-package) | [Download](?id=macos) | [Download](?id=windows) | [APK](?id=android) |
-| **Docker** | [docker run](?id=docker) | — | — | — |
+| **Server** | [Install script](#linux-server) | [Download](#macos) | [Download](#windows) | — |
+| **Desktop app** | [Snap / Flatpak](#desktop-app-flatpak-and-snap) or [native package](#desktop-app-native-package) | [Download](#macos) | [Download](#windows) | [APK](#android) |
+| **Docker** | [docker run](#docker) | — | — | — |
 
 ## Linux server
 
@@ -59,7 +59,7 @@ sudo dnf install rsplayer
 
 ### Install a package file manually
 
-Download the file for your system from the [latest release](https://github.com/ljufa/rsplayer/releases/latest) — see [release file names](?id=release-file-names) — and install it:
+Download the file for your system from the [latest release](https://github.com/ljufa/rsplayer/releases/latest) — see [release file names](#release-file-names) — and install it:
 
 ```bash
 sudo apt install ./rsplayer_*_arm64.deb     # Debian / Ubuntu / Raspberry Pi OS
@@ -124,7 +124,7 @@ Installs the `.deb` / `.rpm` from the package repository (x86_64 and ARM64), or 
 bash <(curl -s https://raw.githubusercontent.com/ljufa/rsplayer/main/install_desktop.sh)
 ```
 
-If you already added the [package repository](?id=add-the-package-repository-manually), you can also run `sudo apt install rsplayer-desktop` or `sudo dnf install rsplayer-desktop`. Launch RSPlayer from your application menu.
+If you already added the [package repository](#add-the-package-repository-manually), you can also run `sudo apt install rsplayer-desktop` or `sudo dnf install rsplayer-desktop`. Launch RSPlayer from your application menu.
 
 ## macOS
 

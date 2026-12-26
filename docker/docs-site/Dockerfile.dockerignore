@@ -3,3 +3,4 @@
 !docs/
 !docs/**
 !docker/docs-site/nginx.conf
+!docker/docs-site/build_pages.mjs

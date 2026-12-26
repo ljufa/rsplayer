@@ -1,8 +1,12 @@
 # docs.rsplayer.de
 
 The docsify site in `docs/` served by nginx in a container behind Traefik on the VPS
-(same pattern as the personal site). Nothing is built: docsify renders in the browser
-(its JS is loaded from jsdelivr, see `docs/index.html`).
+(same pattern as the personal site). docsify renders the pages in the browser, with real URLs
+(`/installation`, not `/#/installation`; old links are redirected in `docs/index.html`).
+
+The image build runs `build_pages.mjs`, which writes one HTML file per `docs/*.md` with its own
+title, description, canonical URL and content, plus `sitemap.xml` and `robots.txt`. For a new
+page, add its title and description to `meta` there.
 
 ## Local test
 

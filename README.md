@@ -36,7 +36,7 @@ https://github.com/user-attachments/assets/7cf6ef93-2251-4f85-a1cb-be5865a257d5
 - Bluetooth input (beta, Linux server): phones play through RSPlayer like a Bluetooth speaker (aptX HD, aptX, AAC, SBC, Opus), controlled from the web UI
 - SMB/NFS network share mounting, Home Assistant integration, DIY hardware control
 
-See the [full feature list](https://docs.rsplayer.de/#/?id=features) and [feature comparison](https://docs.rsplayer.de/#/feature_parity).
+See the [full feature list](https://docs.rsplayer.de/?id=features) and [feature comparison](https://docs.rsplayer.de/feature_parity).
 
 ## Install
 
@@ -96,7 +96,7 @@ flatpak install https://ljufa.github.io/rsplayer-flatpak/io.github.ljufa.rsplaye
 ```
 
 
-The Snap and Flatpak are sandboxed. For bit-perfect output to USB DACs, see [sandbox permissions](https://docs.rsplayer.de/#/installation?id=desktop-app-flatpak-and-snap).
+The Snap and Flatpak are sandboxed. For bit-perfect output to USB DACs, see [sandbox permissions](https://docs.rsplayer.de/installation?id=desktop-app-flatpak-and-snap).
 
 ### macOS and Windows
 
@@ -107,13 +107,13 @@ Download from the [latest release](https://github.com/ljufa/rsplayer/releases/la
 | **macOS** | `rsplayer_darwin_arm64` (Apple Silicon) or `rsplayer_darwin_amd64` (Intel) - `chmod +x` and run | `.dmg` |
 | **Windows** | `rsplayer_windows_amd64.exe` - just run it | `rsplayer-desktop_windows_amd64.exe` |
 
-After starting the server, open `http://localhost:8000`. On Windows, installed ASIO drivers can be selected in Settings → Audio interface. More in the [macOS](https://docs.rsplayer.de/#/installation?id=macos) and [Windows](https://docs.rsplayer.de/#/installation?id=windows) guides.
+After starting the server, open `http://localhost:8000`. On Windows, installed ASIO drivers can be selected in Settings → Audio interface. More in the [macOS](https://docs.rsplayer.de/installation?id=macos) and [Windows](https://docs.rsplayer.de/installation?id=windows) guides.
 
 > ASIO is a trademark and software of Steinberg Media Technologies GmbH.
 
 ### Android
 
-Download `rsplayer_<version>_android.apk` from the [latest release](https://github.com/ljufa/rsplayer/releases/latest) and open it on the phone (Android 8.0+). The full player runs inside the app: put music in the shared **Music** folder, grant the media permission on first start, and playback works offline with lock-screen controls. Details in the [Android guide](https://docs.rsplayer.de/#/installation?id=android).
+Download `rsplayer_<version>_android.apk` from the [latest release](https://github.com/ljufa/rsplayer/releases/latest) and open it on the phone (Android 8.0+). The full player runs inside the app: put music in the shared **Music** folder, grant the media permission on first start, and playback works offline with lock-screen controls. Details in the [Android guide](https://docs.rsplayer.de/installation?id=android).
 
 [<img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="54">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22de.rsplayer.app%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fljufa%2Frsplayer%22%2C%22author%22%3A%22ljufa%22%2C%22name%22%3A%22RSPlayer%22%2C%22additionalSettings%22%3A%22%7B%5C%22includePrereleases%5C%22%3Afalse%2C%5C%22autoApkFilterByArch%5C%22%3Atrue%2C%5C%22apkFilterRegEx%5C%22%3A%5C%22_android_%28arm64-v8a%7Carmeabi-v7a%29%5C%5C%5C%5C.apk%24%5C%22%7D%22%7D)
 
@@ -149,7 +149,7 @@ volumes:
 ```
 </details>
 
-**Next steps:** [configuration](https://docs.rsplayer.de/#/configuration) · [usage guide](https://docs.rsplayer.de/#/usage) · [troubleshooting](https://docs.rsplayer.de/#/troubleshooting)
+**Next steps:** [configuration](https://docs.rsplayer.de/configuration) · [usage guide](https://docs.rsplayer.de/usage) · [troubleshooting](https://docs.rsplayer.de/troubleshooting)
 
 ## Plugins
 
@@ -173,7 +173,7 @@ Other ways to install:
 - **deb/rpm files** from the [plugin releases](https://github.com/ljufa/rsplayer_plugins/releases) (x86_64, arm64, 32-bit Raspberry Pi): `sudo apt install ./rsplayer-plugin-spotify_<version>_<arch>.deb`
 - **Archives** (Docker, Flatpak, Snap, anything else): unpack `spotify-<version>-<target>.tar.gz` into the `plugins` folder of RSPlayer's data directory (`/opt/rsplayer/plugins` for the server) and restart RSPlayer
 
-If the Spotify app does not list RSPlayer, allow mDNS (UDP 5353) and TCP port 43210 in the firewall. Settings → Plugins turns plugins on or off and holds their settings. More in the [plugins guide](https://docs.rsplayer.de/#/plugins).
+If the Spotify app does not list RSPlayer, allow mDNS (UDP 5353) and TCP port 43210 in the firewall. Settings → Plugins turns plugins on or off and holds their settings. More in the [plugins guide](https://docs.rsplayer.de/plugins).
 
 > A plugin runs with RSPlayer's permissions: install only plugins you trust.
 
@@ -191,7 +191,7 @@ Bug reports and pull requests are welcome whether or not AI tools were involved 
 
 ## Contributing
 
-Contributions are welcome - open an issue or a pull request. See [Building from source](https://docs.rsplayer.de/#/build).
+Contributions are welcome - open an issue or a pull request. See [Building from source](https://docs.rsplayer.de/build).
 
 ## License
 
@@ -199,4 +199,4 @@ MIT, see [LICENSE](LICENSE).
 
 ## Disclaimer
 
-The software is provided "as is", without warranty. Use sensible volume levels and follow your audio hardware's ratings. See the full [disclaimer](https://docs.rsplayer.de/#/disclaimer) and [privacy policy](https://rsplayer.de/privacy.html).
+The software is provided "as is", without warranty. Use sensible volume levels and follow your audio hardware's ratings. See the full [disclaimer](https://docs.rsplayer.de/disclaimer) and [privacy policy](https://rsplayer.de/privacy.html).
