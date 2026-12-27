@@ -48,6 +48,7 @@ use api_models::{
 use crate::audio_metadata_extractor::AudioMetadataExtractor;
 use crate::cue_bundle::{self, CueSheet};
 use crate::folder_art;
+use crate::genre_utils::normalize_name;
 use crate::ports::{
     album_repository::ArcAlbumRepository, play_statistics_repository::ArcPlayStatisticsRepository, song_repository::ArcSongRepository,
 };
@@ -602,32 +603,56 @@ impl MetadataService {
         unique
     }
 
-    pub fn search_local_files_by_dir_contains(&self, search_term: &str, limit: usize) -> Vec<MetadataLibraryItem> {
+    /// Library search. Every word of `search_term` has to occur, in any order,
+    /// ignoring case and accents. A folder is found by its path or by the
+    /// album (or album artist) of a song in it, any other song by its file
+    /// name, title or people. Folders come first and `limit` counts results,
+    /// not the songs in the folders found.
+    pub fn search_local_files(&self, search_term: &str, limit: usize) -> Vec<MetadataLibraryItem> {
         let start_time = std::time::Instant::now();
-        let result = self
-            .song_repository
-            .find_by_key_contains(search_term)
-            .into_iter()
-            .filter_map(|(key, value)| {
-                let key = String::from_utf8(key).ok()?;
-                if let Some((path, _)) = key.rsplit_once('/') {
-                    if path.to_lowercase().contains(search_term.to_lowercase().as_str()) {
-                        Some(MetadataLibraryItem::Directory { name: path.to_owned() })
-                    } else if let Some(song) = Song::bytes_to_song(&value) {
-                        Some(MetadataLibraryItem::SongItem(song))
-                    } else {
-                        warn!("Failed to deserialize song for key: {key}");
-                        None
-                    }
-                } else {
-                    None
-                }
-            })
-            .take(limit);
-        let mut unique: Vec<MetadataLibraryItem> = result.collect();
-        unique.dedup();
-        log::info!("search_local_files_by_dir_contains took {:?}", start_time.elapsed());
-        unique
+        let term = normalize_name(search_term);
+        let words: Vec<&str> = term.split_whitespace().collect();
+        if words.is_empty() {
+            return vec![];
+        }
+        let matches = |texts: &[Option<&str>]| {
+            let text = normalize_name(&texts.iter().flatten().copied().collect::<Vec<_>>().join("\n"));
+            words.iter().all(|word| text.contains(word))
+        };
+        let mut dirs: Vec<String> = vec![];
+        let mut seen_dirs: HashSet<String> = HashSet::new();
+        let mut songs: Vec<Song> = vec![];
+        self.song_repository.for_each(&mut |song| {
+            let dir = song.file.rsplit_once('/').map(|(dir, _)| dir);
+            if dir.is_some_and(|dir| seen_dirs.contains(dir)) {
+                return;
+            }
+            let (album, album_artist) = (song.album.as_deref(), song.album_artist.as_deref());
+            if let Some(dir) = dir
+                && matches(&[Some(dir), album, album_artist])
+            {
+                seen_dirs.insert(dir.to_owned());
+                dirs.push(dir.to_owned());
+            } else if matches(&[
+                Some(&song.file),
+                album,
+                album_artist,
+                song.title.as_deref(),
+                song.artist.as_deref(),
+                song.composer.as_deref(),
+                song.performer.as_deref(),
+            ]) {
+                songs.push(song);
+            }
+        });
+        // Songs seen before their folder matched through a later song.
+        songs.retain(|s| s.file.rsplit_once('/').is_none_or(|(dir, _)| !seen_dirs.contains(dir)));
+        log::info!("search_local_files took {:?}", start_time.elapsed());
+        dirs.into_iter()
+            .map(|name| MetadataLibraryItem::Directory { name })
+            .chain(songs.into_iter().map(MetadataLibraryItem::SongItem))
+            .take(limit)
+            .collect()
     }
 
     /// Progress of the running scan, `None` when no scan runs.

@@ -91,16 +91,11 @@ impl SongRepository for FjallSongRepository {
             .collect()
     }
 
-    fn find_by_key_contains(&self, search_term: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
-        let st = search_term.to_lowercase();
+    fn for_each(&self, f: &mut dyn FnMut(Song)) {
         self.songs_db
             .iter()
-            .filter_map(|guard| {
-                let (key, value) = guard.into_inner().ok()?;
-                Some((key.to_vec(), value.to_vec()))
-            })
-            .filter(|(key, _)| String::from_utf8(key.clone()).is_ok_and(|k| k.to_lowercase().contains(&st)))
-            .collect()
+            .filter_map(|guard| Song::bytes_to_song(&guard.value().ok()?))
+            .for_each(f);
     }
 
     fn find_by_key_prefix(&self, prefix: &str) -> Vec<(Vec<u8>, Vec<u8>)> {

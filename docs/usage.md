@@ -184,7 +184,7 @@ Browse by directory structure.
 - Navigate through your music directories
 - Expand/collapse folders
 - Add folders or individual files to queue
-- Search across your entire library
+- Search across your entire library: folder and file names, album, title, artist, composer and performer. All words have to match, in any order; case and accents do not matter
 
 ### Artists View
 
@@ -269,7 +269,7 @@ Configure RSPlayer settings. For detailed configuration options, see the [Config
 
 | Section | Description |
 |---------|-------------|
-| Appearance | Theme selection, album art background and cover download (MusicBrainz, Cover Art Archive) |
+| Appearance | Theme selection, album art background, download of missing covers (MusicBrainz, Cover Art Archive) |
 | Remote Access | Desktop app and Android: allow other devices on the network to open the player (off by default on Android) |
 | Playback | Audio interface, auto-resume |
 | Volume Control | Volume backend, mixer, step |

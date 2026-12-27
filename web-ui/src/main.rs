@@ -168,11 +168,13 @@ pub fn save_ui_prefs(state: &AppState) {
     let visualizer = state.visualizer_type.peek().as_str().to_string();
     let theme = state.current_theme.peek().clone();
     let show_bg_image = *state.show_bg_image.peek();
+    let download_covers = *state.download_covers.peek();
     save_ui_prefs_with(state.global_settings, move |prefs| {
         prefs.welcome_shown = true;
         prefs.visualizer = visualizer;
         prefs.theme = theme;
         prefs.show_bg_image = show_bg_image;
+        prefs.download_covers = Some(download_covers);
     });
 }
 
@@ -251,6 +253,7 @@ fn App() -> Element {
                         let prefs = &settings.ui_preferences;
                         (*gs.current_theme.write()).clone_from(&prefs.theme);
                         *gs.show_bg_image.write() = prefs.show_bg_image;
+                        *gs.download_covers.write() = prefs.downloads_covers();
                         if let Some(vt) = crate::vumeter::VisualizerType::create_from_str(&prefs.visualizer) {
                             *gs.visualizer_type.write() = vt;
                         }
@@ -292,14 +295,14 @@ fn App() -> Element {
         });
     }
 
-    // Fetch online album art (MusicBrainz + Cover Art Archive) when the song has no local image. Only while "Album art background and cover download"
+    // Fetch online album art (MusicBrainz + Cover Art Archive) when the song has no local image. Only while "Download missing covers"
     // is on: that toggle is the opt-in for the online lookup (off by default on
     // Android). Local artwork is shown either way.
     // Uses use_context (same pattern as child components) to get a stable signal reference.
     let app_state_ctx = use_context::<AppState>();
     use_effect(move || {
         let song = app_state_ctx.current_song.read().clone();
-        let online_covers = *app_state_ctx.show_bg_image.read();
+        let online_covers = *app_state_ctx.download_covers.read();
         let mut album_image = app_state_ctx.album_image;
         if let Some(ref s) = song {
             // Look up songs without an image of their own. A radio track may

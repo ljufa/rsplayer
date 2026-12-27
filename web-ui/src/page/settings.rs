@@ -2236,23 +2236,43 @@ fn AppearanceSection() -> Element {
     let mut state = use_context::<AppState>();
     let current = state.current_theme.read().clone();
     let show_bg = *state.show_bg_image.read();
+    let download_covers = *state.download_covers.read();
 
     rsx! {
         div { class: "flex items-center justify-between py-1.5",
-            span { class: "text-sm", "Album art background and cover download" }
+            span { class: "text-sm", "Album art background" }
             input {
                 r#type: "checkbox",
                 class: "toggle toggle-sm toggle-primary",
                 checked: show_bg,
                 onclick: move |_| {
                     let next = !*state.show_bg_image.peek();
+                    let download = *state.download_covers.peek();
                     *state.show_bg_image.write() = next;
-                    crate::save_ui_prefs_with(state.global_settings, |prefs| prefs.show_bg_image = next);
+                    crate::save_ui_prefs_with(state.global_settings, |prefs| {
+                        prefs.show_bg_image = next;
+                        // An unset download choice follows the background: keep it as it is.
+                        prefs.download_covers = Some(download);
+                    });
+                },
+            }
+        }
+        p { class: "text-xs opacity-60 mb-3", "Shows the cover of the current song behind the page." }
+        div { class: "flex items-center justify-between py-1.5",
+            span { class: "text-sm", "Download missing covers" }
+            input {
+                r#type: "checkbox",
+                class: "toggle toggle-sm toggle-primary",
+                checked: download_covers,
+                onclick: move |_| {
+                    let next = !*state.download_covers.peek();
+                    *state.download_covers.write() = next;
+                    crate::save_ui_prefs_with(state.global_settings, |prefs| prefs.download_covers = Some(next));
                 },
             }
         }
         p { class: "text-xs opacity-60 mb-3",
-            "Downloads covers missing from your files from Last.fm (sends artist and album or song title) and shows the cover behind the page. Off: only covers embedded in your music files are shown, and nothing is sent to Last.fm."
+            "Looks up covers missing from your files on MusicBrainz and the Cover Art Archive (sends artist and album or song title). Your music files are never changed. Off: only covers in your music files or stored next to them (cover.jpg, folder.jpg, ...) are shown, and nothing is sent."
         }
         div { class: "flex flex-wrap gap-3",
             {

@@ -7,6 +7,7 @@ use api_models::common::MetadataCommand::{self, QueryLocalFiles, RescanMetadata}
 use api_models::common::MetadataLibraryItem;
 use api_models::radio::RadioStation;
 use api_models::state::StateChangeEvent;
+use metadata::genre_utils::normalize_name;
 
 use crate::command_context::CommandContext;
 
@@ -27,7 +28,7 @@ pub fn handle_metadata_command(cmd: MetadataCommand, ctx: &CommandContext) {
             ctx.send_event(StateChangeEvent::MetadataLocalItems(items));
         }
         MetadataCommand::SearchLocalFiles(term, limit) => {
-            let items = ctx.metadata_service.search_local_files_by_dir_contains(&term, limit);
+            let items = ctx.metadata_service.search_local_files(&term, limit);
             ctx.send_event(StateChangeEvent::MetadataLocalItems(items));
         }
         MetadataCommand::QueryArtists => {
@@ -40,12 +41,13 @@ pub fn handle_metadata_command(cmd: MetadataCommand, ctx: &CommandContext) {
             ctx.send_event(StateChangeEvent::MetadataLocalItems(items));
         }
         MetadataCommand::SearchArtists(term) => {
+            let term = normalize_name(&term);
             let items: Vec<MetadataLibraryItem> = ctx
                 .album_repository
                 .find_all_album_artists()
                 .iter()
                 .filter_map(|art| {
-                    if art.to_lowercase().contains(&term.to_lowercase()) {
+                    if normalize_name(art).contains(&term) {
                         Some(MetadataLibraryItem::Artist { name: art.to_owned() })
                     } else {
                         None

@@ -75,10 +75,12 @@ pub struct AppState {
     /// sent. Shown for tracks that carry no image of their own, and kept when
     /// the online lookup finds nothing.
     pub stream_image: Signal<Option<String>>,
-    /// Whether to show the album art as a background image, and to look up missing covers
-    /// online (`ui_preferences.show_bg_image`). Starts off until the settings arrive, so
-    /// no online request is made before the stored choice is known.
+    /// Whether to show the album art as a background image (`ui_preferences.show_bg_image`).
     pub show_bg_image: Signal<bool>,
+    /// Whether to look up missing covers online (`ui_preferences.download_covers`). Starts
+    /// off until the settings arrive, so no online request is made before the stored choice
+    /// is known.
+    pub download_covers: Signal<bool>,
     /// Lazily fetched albums by genre name (keyed by genre string).
     pub lazy_genre_albums: Signal<HashMap<String, Vec<Album>>>,
     /// Lazily fetched albums by decade label (keyed by decade string like "1990s").
@@ -161,6 +163,7 @@ impl AppState {
             lazy_decade_albums: Signal::new(HashMap::new()),
             audio_seeking: Signal::new(false),
             show_bg_image: Signal::new(false),
+            download_covers: Signal::new(false),
             multiroom_peers: Signal::new(Vec::new()),
             multiroom_group: Signal::new(MultiroomGroupState::default()),
             update_available: Signal::new(None),

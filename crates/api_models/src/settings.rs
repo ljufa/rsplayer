@@ -330,9 +330,17 @@ pub struct UiPreferences {
     pub theme: String,
     #[serde(default = "UiPreferences::default_show_bg_image")]
     pub show_bg_image: bool,
+    /// Look up covers missing from the files online. `None`: never set, follows
+    /// `show_bg_image`, which used to control both.
+    #[serde(default)]
+    pub download_covers: Option<bool>,
 }
 
 impl UiPreferences {
+    #[must_use]
+    pub fn downloads_covers(&self) -> bool {
+        self.download_covers.unwrap_or(self.show_bg_image)
+    }
     fn default_visualizer() -> String {
         "Lissajous".to_string()
     }
@@ -351,6 +359,7 @@ impl Default for UiPreferences {
             visualizer: Self::default_visualizer(),
             theme: Self::default_theme(),
             show_bg_image: Self::default_show_bg_image(),
+            download_covers: None,
         }
     }
 }

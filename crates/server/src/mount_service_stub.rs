@@ -4,6 +4,8 @@
 use api_models::settings::{MetadataStoreSettings, NetworkMountConfig, NetworkStorageSettings};
 use api_models::state::{ExternalMount, MountStatus, MusicDirStatus};
 
+use crate::directory_listing::is_writable;
+
 pub struct MountService;
 
 impl MountService {
@@ -26,14 +28,7 @@ impl MountService {
             .map(|dir| {
                 let path = std::path::Path::new(&dir);
                 let readable = path.is_dir();
-                let writable = if readable {
-                    let test_file = path.join(".rsplayer_write_test");
-                    let w = std::fs::write(&test_file, b"").is_ok();
-                    let _ = std::fs::remove_file(&test_file);
-                    w
-                } else {
-                    false
-                };
+                let writable = readable && is_writable(path);
                 MusicDirStatus {
                     path: dir,
                     readable,
@@ -43,7 +38,13 @@ impl MountService {
             .collect()
     }
 
-    pub fn mount_all(_settings: &NetworkStorageSettings) {}
+    pub fn mount_all(_settings: &NetworkStorageSettings) -> Vec<String> {
+        Vec::new()
+    }
+
+    pub fn retry_failed(_settings: &NetworkStorageSettings, _pending: Vec<String>) -> Vec<String> {
+        Vec::new()
+    }
 
     pub fn discover_external_mounts(_settings: &NetworkStorageSettings) -> Vec<ExternalMount> {
         Vec::new()

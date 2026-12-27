@@ -11,7 +11,8 @@ To configure `rsplayer`, navigate to the settings page in the web UI. Settings a
 ![Appearance Settings](/_assets/settings_appearance.png)
 
 - **Theme:** Select a visual theme for the web UI. Available themes: Dark, Light, Synthwave, Dracula, Nord, Dim, Aqua, Coffee, Caramel, and Black.
-- **Album art background and cover download:** Shows the album artwork as the page background, and downloads covers missing from your files from the [Cover Art Archive](https://coverartarchive.org), found through [MusicBrainz](https://musicbrainz.org) (sending artist and album, or for radio artist and song title). Off: only covers embedded in your music files or stored next to them (`cover.jpg`, `folder.jpg`, ...) are shown and nothing is sent to these services. Off by default on a new Android installation.
+- **Album art background:** Shows the cover of the current song as the page background. Off by default on a new Android installation.
+- **Download missing covers:** Looks up covers missing from your files in the [Cover Art Archive](https://coverartarchive.org), found through [MusicBrainz](https://musicbrainz.org) (sending artist and album, or for radio artist and song title). Your music files are never changed. Off: only covers embedded in your music files or stored next to them (`cover.jpg`, `folder.jpg`, ...) are shown and nothing is sent to these services. Off by default on a new Android installation.
 
 ## Desktop App
 
@@ -126,6 +127,7 @@ The Network Mounts section (collapsible) lets you mount remote SMB/CIFS or NFS s
 
 - **Add Network Mount:** Provide a name (optional — auto-derived from share path if blank), type (SMB or NFS), server address, and share path. For SMB shares, you can optionally provide a username, password, and Windows domain. Clicking "Mount" creates the mount at `/mnt/rsplayer/<name>` and automatically registers it as a music directory.
 - **Mount/Unmount:** Toggle mounting of saved network shares. Status indicators show whether each share is accessible (Read/Write, Read only, Not mounted, Not accessible).
+- **At startup:** Saved shares are mounted automatically. If one cannot be reached yet, the server keeps trying every 15 seconds until it can (the desktop app stops after three tries).
 - **Remove:** Unmounts (if rsplayer-managed) and removes the share from the saved list.
 - **Detected Network Mounts:** Network filesystems already mounted on the system (e.g., via `/etc/fstab` or manually) are automatically detected and listed. Click "Save" to add them as music sources without re-mounting.
 

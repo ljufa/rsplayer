@@ -14,7 +14,10 @@ pub trait SongRepository: Send + Sync {
     fn find_page(&self, offset: usize, limit: usize) -> Vec<Song> {
         self.find_all().into_iter().skip(offset).take(limit).collect()
     }
-    fn find_by_key_contains(&self, search_term: &str) -> Vec<(Vec<u8>, Vec<u8>)>;
+    /// Calls `f` with every song in key order, one at a time.
+    fn for_each(&self, f: &mut dyn FnMut(Song)) {
+        self.find_all().into_iter().for_each(f);
+    }
     fn find_by_key_prefix(&self, prefix: &str) -> Vec<(Vec<u8>, Vec<u8>)>;
     fn find_songs_by_dir_prefix(&self, prefix: &str) -> Vec<Song>;
     fn flush(&self);

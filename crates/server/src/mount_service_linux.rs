@@ -16,9 +16,11 @@ use std::time::Duration;
 
 use api_models::settings::{MetadataStoreSettings, NetworkMountConfig, NetworkMountType, NetworkStorageSettings};
 use api_models::state::{ExternalMount, MountStatus, MusicDirStatus};
-use log::{info, warn};
+use log::{debug, info, warn};
 use nix::mount::{mount, umount, MsFlags};
 use nix::unistd::{Gid, Uid};
+
+use crate::directory_listing::is_writable;
 
 const MOUNT_BASE: &str = "/mnt/rsplayer";
 const MOUNT_HELPER_PATH: &str = "/usr/libexec/rsplayer-mount-helper";
@@ -299,14 +301,7 @@ impl MountService {
                 let mounted = Self::is_mounted(&mount_point);
                 let path = std::path::Path::new(&mount_point);
                 let readable = mounted && Self::is_listable(&mount_point);
-                let writable = if readable {
-                    let test_file = path.join(".rsplayer_write_test");
-                    let w = fs::write(&test_file, b"").is_ok();
-                    let _ = fs::remove_file(&test_file);
-                    w
-                } else {
-                    false
-                };
+                let writable = readable && is_writable(path);
                 MountStatus {
                     name: m.name.clone(),
                     mount_point: mount_point.clone(),
@@ -329,14 +324,7 @@ impl MountService {
             .map(|dir| {
                 let path = std::path::Path::new(dir);
                 let readable = Self::is_listable(dir);
-                let writable = if readable {
-                    let test_file = path.join(".rsplayer_write_test");
-                    let w = fs::write(&test_file, b"").is_ok();
-                    let _ = fs::remove_file(&test_file);
-                    w
-                } else {
-                    false
-                };
+                let writable = readable && is_writable(path);
                 MusicDirStatus {
                     path: dir.clone(),
                     readable,
@@ -346,7 +334,10 @@ impl MountService {
             .collect()
     }
 
-    pub fn mount_all(settings: &NetworkStorageSettings) {
+    /// Mounts all saved shares. Returns the names of those that failed, for
+    /// [`Self::retry_failed`].
+    pub fn mount_all(settings: &NetworkStorageSettings) -> Vec<String> {
+        let mut failed = vec![];
         for mount_config in &settings.mounts {
             let mount_point = mount_config
                 .mount_point
@@ -380,8 +371,40 @@ impl MountService {
             }
             if !mounted {
                 warn!("Failed to auto-mount {} after 3 attempts: {last_err}", mount_config.name);
+                failed.push(mount_config.name.clone());
             }
         }
+        failed
+    }
+
+    /// Tries the `pending` shares again once. Returns those still not mounted;
+    /// shares mounted or removed by the user in the meantime are dropped.
+    pub fn retry_failed(settings: &NetworkStorageSettings, pending: Vec<String>) -> Vec<String> {
+        pending
+            .into_iter()
+            .filter(|name| {
+                let Some(config) = settings.mounts.iter().find(|m| &m.name == name) else {
+                    return false;
+                };
+                let mount_point = config
+                    .mount_point
+                    .clone()
+                    .unwrap_or_else(|| format!("{MOUNT_BASE}/{name}"));
+                if Self::is_mounted(&mount_point) {
+                    return false;
+                }
+                match Self::mount_share(config) {
+                    Ok(mp) => {
+                        info!("Auto-mounted {name} at {mp}");
+                        false
+                    }
+                    Err(e) => {
+                        debug!("Auto-mount of {name} failed again: {e}");
+                        true
+                    }
+                }
+            })
+            .collect()
     }
 
     pub fn discover_external_mounts(settings: &NetworkStorageSettings) -> Vec<ExternalMount> {
@@ -413,14 +436,7 @@ impl MountService {
 
                 let path = std::path::Path::new(mount_point);
                 let readable = Self::is_listable(mount_point);
-                let writable = if readable {
-                    let test_file = path.join(".rsplayer_write_test");
-                    let w = fs::write(&test_file, b"").is_ok();
-                    let _ = fs::remove_file(&test_file);
-                    w
-                } else {
-                    false
-                };
+                let writable = readable && is_writable(path);
 
                 result.push(ExternalMount {
                     source: source.to_string(),
@@ -555,6 +571,28 @@ mod tests {
         } else {
             format!("user=,pass=,sec=none,uid={uid},gid={gid},file_mode=0644,dir_mode=0755")
         }
+    }
+
+    #[test]
+    fn retry_drops_shares_removed_from_the_settings() {
+        let pending = vec!["gone".to_string()];
+        assert!(MountService::retry_failed(&NetworkStorageSettings::default(), pending).is_empty());
+    }
+
+    #[test]
+    fn retry_keeps_shares_that_still_fail_and_drops_mounted_ones() {
+        // Port 445 on localhost: refused or not a share, and mounting needs privileges.
+        let mut failing = smb_config(None, None, None);
+        failing.server = "127.0.0.1".to_string();
+        failing.mount_point = Some("/nonexistent/rsplayer-test".to_string());
+        let mut mounted = failing.clone();
+        mounted.name = "mounted".to_string();
+        mounted.mount_point = Some("/proc".to_string());
+        let settings = NetworkStorageSettings {
+            mounts: vec![failing, mounted],
+        };
+        let pending = vec!["test-share".to_string(), "mounted".to_string()];
+        assert_eq!(MountService::retry_failed(&settings, pending), ["test-share"]);
     }
 
     #[test]

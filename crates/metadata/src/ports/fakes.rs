@@ -49,17 +49,6 @@ impl SongRepository for InMemorySongRepository {
         self.songs.lock().unwrap().clone()
     }
 
-    fn find_by_key_contains(&self, search_term: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
-        let st = search_term.to_lowercase();
-        self.songs
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|s| s.file.to_lowercase().contains(&st))
-            .map(|s| (s.file.as_bytes().to_vec(), s.to_json_string_bytes()))
-            .collect()
-    }
-
     fn find_by_key_prefix(&self, prefix: &str) -> Vec<(Vec<u8>, Vec<u8>)> {
         self.songs
             .lock()

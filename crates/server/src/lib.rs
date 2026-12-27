@@ -44,13 +44,15 @@ use hardware::usb;
 use log::{error, info, warn};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::mpsc;
+use std::time::Duration;
+use tokio::sync::{broadcast, mpsc};
 use tokio::sync::oneshot::{Receiver, Sender};
 use tokio::{select, spawn};
 
 use crate::composition_root::{build_app_container, AppContainer, BuildOutcome};
 use crate::mount_service::MountService;
 use api_models::common::UserCommand;
+use api_models::state::StateChangeEvent;
 use config::{ArcConfiguration, Configuration};
 
 use env_logger::Env;
@@ -124,7 +126,7 @@ pub async fn run_backend(
     info!("Configuration successfully loaded.");
     set_desktop_settings(&config.get_settings().desktop_settings);
 
-    MountService::mount_all(&config.get_settings().network_storage_settings);
+    let failed_mounts = MountService::mount_all(&config.get_settings().network_storage_settings);
 
     let container = match build_app_container(&config, &shared_db) {
         BuildOutcome::Ready(c) => c,
@@ -134,9 +136,38 @@ pub async fn run_backend(
         }
     };
 
+    retry_mounts(failed_mounts, &config, &container.state_changes_tx);
+
     run(container, shutdown_rx, command_sender_out, restart_tx, &config, &shared_db).await;
 
     info!("RSPlayer shutdown completed.");
+}
+
+/// Keeps trying shares that could not be mounted at startup: at boot the
+/// network can come up after `RSPlayer`, and a NAS can be switched on later.
+/// Not in the desktop app, where every try would start `pkexec`.
+fn retry_mounts(mut pending: Vec<String>, config: &ArcConfiguration, state_changes_tx: &broadcast::Sender<StateChangeEvent>) {
+    const INTERVAL: Duration = Duration::from_secs(15);
+    if pending.is_empty() || std::env::var("RSPLAYER_DESKTOP").is_ok() {
+        return;
+    }
+    info!("Retrying network shares in the background: {pending:?}");
+    let config = config.clone();
+    let state_changes_tx = state_changes_tx.clone();
+    let spawned = std::thread::Builder::new().name("mount_retry".to_string()).spawn(move || {
+        while !pending.is_empty() {
+            std::thread::sleep(INTERVAL);
+            let settings = config.get_settings().network_storage_settings;
+            let before = pending.len();
+            pending = MountService::retry_failed(&settings, pending);
+            if pending.len() < before {
+                let _ = state_changes_tx.send(StateChangeEvent::MountStatusEvent(MountService::query_mount_status(&settings)));
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        error!("Failed to start the mount retry thread: {e}");
+    }
 }
 
 #[allow(clippy::too_many_lines)]

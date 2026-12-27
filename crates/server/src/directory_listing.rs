@@ -22,6 +22,19 @@ const MAX_ENTRIES: usize = 2000;
 /// on a slow disk cannot stall the listing.
 const MAX_PEEK: usize = 5000;
 
+/// Whether `RSPlayer` may write to `dir`, asked from the system without
+/// touching the folder: music folders can be shares the user wants left alone.
+/// Only for display; a server can still refuse writes the client side allows.
+#[cfg(unix)]
+pub fn is_writable(dir: &Path) -> bool {
+    nix::unistd::access(dir, nix::unistd::AccessFlags::W_OK).is_ok()
+}
+
+#[cfg(not(unix))]
+pub fn is_writable(dir: &Path) -> bool {
+    dir.metadata().is_ok_and(|m| !m.permissions().readonly())
+}
+
 /// The folders browsing starts from, most useful first, existing ones only.
 pub fn library_roots(external_mounts: &[ExternalMount]) -> Vec<LibraryRoot> {
     let os = TargetOs::current();
@@ -251,6 +264,21 @@ mod tests {
 
     fn names(listing: &DirectoryListing) -> Vec<&str> {
         listing.entries.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_check_reads_permissions_and_leaves_no_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::TempDir::new().unwrap();
+        assert!(is_writable(tmp.path()));
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 0);
+        assert!(!is_writable(&tmp.path().join("missing")));
+        if !nix::unistd::Uid::effective().is_root() {
+            std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+            assert!(!is_writable(tmp.path()));
+            std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
 
     #[test]

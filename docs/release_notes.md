@@ -8,11 +8,29 @@
 
 When a file has ReplayGain peak tags, a positive gain is now lowered where needed so that the peak stays within full scale. This applies to gains from file tags and to gains RSPlayer calculates. Files without peak tags get the full gain, as before.
 
+#### Album art background without downloading covers
+
+"Album art background and cover download" is now two settings: "Album art background" and "Download missing covers". With downloads off, your own covers (embedded, or `cover.jpg` and similar in the album folder) can still be shown behind the page. Both keep the state of the old setting after updating.
+
+#### Checking a music folder no longer writes to it
+
+To show "Read/Write" or "Read only" in the settings, RSPlayer created and deleted an empty `.rsplayer_write_test` file in each music folder. It now only asks the system for the permissions. For SMB shares that the NAS itself keeps read-only, the status can say "Read/Write", because the system does not know about the NAS's limit.
+
 ### Fixes
+
+#### Library search in Files finds everything
+
+- The search stopped after 100 matching tracks and only then grouped them into folders, so a search matching many albums showed just the first few. The limit now counts results.
+- It looked only at folder and file names. It now also searches album, title, artist, composer and performer tags.
+- Words can be in any order ("goldberg variations" finds "Variations Goldberg"), and accents do not matter ("hantai" finds "Hantaï"). The artist search ignores accents too.
+
+#### Network shares are mounted when the network is slow to start
+
+The server tried saved shares three times at startup and then gave up, so a share stayed unmounted when the network or the NAS was not ready yet. It now keeps trying in the background until the share is mounted.
 
 #### Shut down and restart from the web page on minimal systems
 
-On minimal installs such as Debian 13 without a desktop, "Shutdown" and "Restart system" did nothing. RSPlayer does not run as root and needs polkit for this, which such systems do not have. The deb package now installs it (`polkitd`), and the rpm package recommends it. If the system still refuses, the web page shows an error instead of staying silent. On an existing install, `sudo apt install polkitd` is enough.
+On minimal installs such as Debian 13 without a desktop, "Shutdown" and "Restart system" did nothing. RSPlayer does not run as root and needs polkit for this, which such systems do not have. The deb package now installs it (`polkitd`), and the rpm package recommends it. If the system still refuses, the web page shows an error instead of staying silent. On an existing install, run `sudo apt install polkitd` and reboot once.
 
 #### ALSA volume control with USB DACs
 

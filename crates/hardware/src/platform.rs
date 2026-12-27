@@ -142,9 +142,10 @@ impl PlatformProfile {
         }
         if self.os == TargetOs::Android {
             // Nothing goes to a non-free third-party service until the user opts in
-            // (F-Droid NonFreeNet): Last.fm cover art, which follows the album art
-            // background toggle, and the podcast directory search (iTunes).
+            // (F-Droid NonFreeNet): online cover art and the podcast directory
+            // search (iTunes).
             settings.ui_preferences.show_bg_image = false;
+            settings.ui_preferences.download_covers = Some(false);
             settings.podcast_settings.directory = PodcastDirectory::None;
         }
         settings
@@ -372,9 +373,11 @@ mod tests {
     fn android_starts_with_third_party_services_off() {
         let s = profile(TargetOs::Android, Sandbox::None, false, false, false).first_launch_settings();
         assert!(!s.ui_preferences.show_bg_image);
+        assert!(!s.ui_preferences.downloads_covers());
         assert_eq!(s.podcast_settings.directory, PodcastDirectory::None);
         let s = profile(TargetOs::Linux, Sandbox::None, true, false, false).first_launch_settings();
         assert!(s.ui_preferences.show_bg_image);
+        assert!(s.ui_preferences.downloads_covers());
         assert_eq!(s.podcast_settings.directory, PodcastDirectory::Itunes);
     }
 

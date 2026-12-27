@@ -740,6 +740,56 @@ mod metadata {
         assert_eq!(ctx.metadata_service.get_custom_radio_stations().len(), 1);
     }
 
+    fn search(songs: &[api_models::player::Song], term: &str, limit: usize) -> Vec<String> {
+        let ctx = TestContext::new();
+        for song in songs {
+            ctx.song_repository.save(song).unwrap();
+        }
+        ctx.metadata_service
+            .search_local_files(term, limit)
+            .into_iter()
+            .map(|item| match item {
+                api_models::common::MetadataLibraryItem::Directory { name } => format!("dir {name}"),
+                api_models::common::MetadataLibraryItem::SongItem(song) => format!("song {}", song.file),
+                other => panic!("unexpected item {other:?}"),
+            })
+            .collect()
+    }
+
+    fn tagged(file: &str, album: &str, artist: &str, title: &str) -> api_models::player::Song {
+        api_models::player::Song {
+            file: file.to_string(),
+            album: Some(album.to_string()),
+            artist: Some(artist.to_string()),
+            title: Some(title.to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn search_limit_counts_albums_not_their_tracks() {
+        let songs: Vec<api_models::player::Song> = (1..=7)
+            .flat_map(|a| (1..=32).map(move |t| tagged(&format!("bach/goldberg {a}/{t:02}.flac"), "Goldberg", "Bach", "Aria")))
+            .collect();
+        let found = search(&songs, "goldberg", 100);
+        assert_eq!(found.len(), 7, "{found:?}");
+        assert_eq!(search(&songs, "goldberg", 3).len(), 3);
+    }
+
+    #[test]
+    fn search_finds_tags_in_any_word_order_without_accents() {
+        let songs = [
+            tagged("disc 0042/01.flac", "Variations Goldberg", "Pierre Hantaï", "Aria"),
+            tagged("mixed/01.flac", "Other", "Someone", "Prelude"),
+            tagged("mixed/02.flac", "Other", "Pierre Hantaï", "Gigue"),
+        ];
+        assert_eq!(search(&songs, "Goldberg variations", 100), ["dir disc 0042"]);
+        assert_eq!(search(&songs, "hantai", 100), ["song disc 0042/01.flac", "song mixed/02.flac"]);
+        assert_eq!(search(&songs, "MIXED", 100), ["dir mixed"]);
+        assert!(search(&songs, "goldberg prelude", 100).is_empty());
+        assert!(search(&songs, "  ", 100).is_empty());
+    }
+
     /// aa/music.flac has REPLAYGAIN_TRACK_GAIN=+3.14 dB, REPLAYGAIN_ALBUM_GAIN=-1.50 dB
     #[test]
     fn test_flac_replaygain_tags_stored_in_song() {
