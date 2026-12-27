@@ -1,0 +1,5 @@
+"Album art background" and "Download missing covers" are now two separate settings, so you can show your own covers without looking anything up online.
+
+Search in Files finds everything: album, title, artist, composer and performer, with words in any order and accents ignored.
+
+Loudness normalization: files with R128 gain tags no longer play 5 dB too quiet, and songs with peak tags are no longer boosted into clipping.

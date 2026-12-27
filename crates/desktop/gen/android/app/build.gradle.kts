@@ -44,8 +44,8 @@ android {
         applicationId = "de.rsplayer.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6000000
-        versionName = "6.0.0"
+        versionCode = 6001000
+        versionName = "6.1.0"
     }
     signingConfigs {
         if (keystorePropertiesFile.exists()) {
