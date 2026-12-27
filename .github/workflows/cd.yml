@@ -528,6 +528,9 @@ jobs:
       # ASIO SDK (Steinberg). The SDK is downloaded, not vendored, per its
       # license — redistributing the SDK is prohibited; shipping compiled
       # binaries is permitted. asio-sys reads CPAL_ASIO_DIR to locate it.
+      # Pinned to 2.3.3: https://www.steinberg.net/asiosdk always serves the latest SDK,
+      # and 2.3.5 includes headers relative to the SDK root, which asio-sys 0.4.0 does
+      # not have on its include path.
       - name: Cache ASIO SDK
         id: cache-asio
         uses: actions/cache@v6
@@ -540,7 +543,9 @@ jobs:
         shell: powershell
         run: |
           [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-          Invoke-WebRequest -Uri 'https://www.steinberg.net/asiosdk' -OutFile asiosdk.zip -UseBasicParsing
+          Invoke-WebRequest -Uri 'https://download.steinberg.net/sdk_downloads/asiosdk_2.3.3_2019-06-14.zip' -OutFile asiosdk.zip -UseBasicParsing
+          $hash = (Get-FileHash asiosdk.zip -Algorithm SHA256).Hash
+          if ($hash -ne 'bc425d9b98701af74b43639798566c48bc005af7328a2251cff722c1885076b2') { throw "Unexpected ASIO SDK checksum: $hash" }
           Expand-Archive -Path asiosdk.zip -DestinationPath asiosdk -Force
 
       - name: Set CPAL_ASIO_DIR

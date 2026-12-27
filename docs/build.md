@@ -182,7 +182,7 @@ Windows builds must be compiled natively on a Windows machine (or a Windows GitH
    ```
 4. **Node.js** — required for the web UI CSS build step.
 5. **LLVM** — required for `bindgen` (ASIO). Install from [releases.llvm.org](https://releases.llvm.org/) or `choco install llvm`, then set `LIBCLANG_PATH` to its `bin` directory (e.g. `C:\Program Files\LLVM\bin`).
-6. **ASIO SDK** — required to link ASIO output. Download the [Steinberg ASIO SDK](https://www.steinberg.net/asiosdk), extract it, and set `CPAL_ASIO_DIR` to the extracted folder. The SDK is not redistributed with rsplayer; you accept Steinberg's license by downloading it.
+6. **ASIO SDK** — required to link ASIO output. Download [Steinberg ASIO SDK 2.3.3](https://download.steinberg.net/sdk_downloads/asiosdk_2.3.3_2019-06-14.zip) (2.3.5 does not compile with the current `asio-sys`), extract it, and set `CPAL_ASIO_DIR` to the extracted folder. The SDK is not redistributed with rsplayer; you accept Steinberg's license by downloading it.
 
 ### Build headless server
 
