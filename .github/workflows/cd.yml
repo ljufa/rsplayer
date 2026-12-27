@@ -441,7 +441,26 @@ jobs:
           # The Tauri window first loads loading.html from the frontend dist (embedded at compile time).
           cp crates/desktop/loading.html dist/web-ui/loading.html
           cargo build --package rsplayer-desktop --release --features custom-protocol --target ${{ matrix.rust_target }}
-          cargo packager --packages rsplayer-desktop --release --target ${{ matrix.rust_target }} --formats dmg
+          # create-dmg gives up ejecting its temporary volume ("Resource busy") after 6 seconds.
+          # cargo-packager keeps a create-dmg that is already in its cache, so put the same
+          # pinned version there with 7 attempts (waits 2+4+...+64 s, about 2 minutes).
+          create_dmg="$HOME/Library/Caches/.cargo-packager/DMG/script/create-dmg"
+          mkdir -p "$(dirname "$create_dmg")"
+          curl -fsSL --retry 3 -o "$create_dmg" https://raw.githubusercontent.com/create-dmg/create-dmg/28867ba3563ddef62f55dcf130677103b4296c42/create-dmg
+          sed -i '' 's/^MAXIMUM_UNMOUNTING_ATTEMPTS=3$/MAXIMUM_UNMOUNTING_ATTEMPTS=7/' "$create_dmg"
+          grep -q '^MAXIMUM_UNMOUNTING_ATTEMPTS=7$' "$create_dmg"
+          chmod 755 "$create_dmg"
+          # If it still fails, clean up and retry. The rw.*.dmg left behind must go, or "Stage release assets" would ship it.
+          for attempt in 1 2 3; do
+            cargo packager --packages rsplayer-desktop --release --target ${{ matrix.rust_target }} --formats dmg && break
+            [ "$attempt" -lt 3 ] || exit 1
+            echo "::warning::DMG packaging failed (attempt $attempt), retrying"
+            sleep 15
+            for volume in /Volumes/RSPlayer* /Volumes/dmg.*; do
+              [ ! -d "$volume" ] || hdiutil detach -force "$volume" || true
+            done
+            rm -f target/${{ matrix.rust_target }}/release/*.dmg
+          done
 
       - name: Stage release assets
         run: |
