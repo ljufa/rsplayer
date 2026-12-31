@@ -74,7 +74,7 @@ FLAC, MP3, AAC, OGG Vorbis, WAV, AIFF, CAF, DSD (DSF/DFF), APE (Monkey's Audio),
 | Language | Rust | Node.js | PHP/Bash | C++ |
 | Playback engine | Symphonia + cpal (pure rust) | MPD (plugin-based) | MPD (plugin-based) | plugin-based (FFmpeg, libFLAC, …) |
 | OS support | Linux, macOS, Windows, Android | Linux | Linux (Pi) | Linux, macOS, Windows |
-| Native app variant | Linux, macOS, Windows, Android | iOS, Android (remote control) | — | 3rd party clients |
+| Native app variant | Linux, macOS, Windows, Android | iOS, Android (remote control) | — | Windows, Android (experimental), 3rd party clients |
 | Web UI | ✓ | ✓ | ✓ | 3rd party |
 | Local browser playback | ✓ | paid tier | HTTP stream | HTTP stream |
 | Library on S3 storage (no mount) | ✓ | No | No | No |
