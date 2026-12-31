@@ -67,29 +67,29 @@ FLAC, MP3, AAC, OGG Vorbis, WAV, AIFF, CAF, DSD (DSF/DFF), APE (Monkey's Audio),
 
 ## How does RSPlayer compare?
 
-> Approximate comparison as of November 2026. Features change frequently. See [Feature Parity](feature_parity.md) for a detailed comparison against Volumio, Roon, MPD, Navidrome, Lyrion (LMS), moOde, Daphile, and piCorePlayer.
+> Approximate comparison as of December 2026. Features change frequently. See [Feature Parity](feature_parity.md) for a detailed comparison against Volumio, Roon, MPD, Navidrome, Lyrion (LMS), moOde, Daphile, and piCorePlayer.
 
 | Feature | RSPlayer | Volumio | Moode Audio | MPD |
 |---|---|---|---|---|
-| Language | Rust | Node.js | PHP/Bash | C |
+| Language | Rust | Node.js | PHP/Bash | C++ |
 | Playback engine | Symphonia + cpal (pure rust) | MPD (plugin-based) | MPD (plugin-based) | plugin-based (FFmpeg, libFLAC, …) |
 | OS support | Linux, macOS, Windows, Android | Linux | Linux (Pi) | Linux, macOS, Windows |
-| Native desktop app variant | Linux, macOS, Windows, Android | — | — | — |
+| Native app variant | Linux, macOS, Windows, Android | iOS, Android (remote control) | — | 3rd party clients |
 | Web UI | ✓ | ✓ | ✓ | 3rd party |
-| Local browser playback | ✓ | — | — | — |
+| Local browser playback | ✓ | paid tier | HTTP stream | HTTP stream |
 | Library on S3 storage (no mount) | ✓ | No | No | No |
 | Parametric EQ / DSP | ✓ built-in | plugin (FusionDSP) | ✓ (CamillaDSP) | via plugins |
 | Multi-room | ✓ | paid tier | ✓ | via plugins |
 | DSD playback | ✓ | ✓ | ✓ | ✓ |
 | Loudness normalization | ✓ EBU R128 (built-in analysis, no tags needed) | ReplayGain (manual MPD config) | ReplayGain | ReplayGain |
-| Synchronized lyrics | ✓ | plugin (beta) | — | client dependent |
-| Docker | ✓ | ✓ | — | ✓ |
-| RISC-V 64 | ✓ | — | — | — |
+| Synchronized lyrics | ✓ | plugin | — | client dependent |
+| Docker | ✓ | No | No | community images |
+| RISC-V 64 | ✓ | — | — | ✓ (Debian) |
 | Home Assistant integration | ✓ | ✓ | ✓ (via MPD) | ✓ |
-| DIY hardware integration | optional | — | — | — |
-| License | MIT | GPL | GPL | GPL |
+| DIY hardware integration | ✓ | ✓ (I2S DACs; GPIO, displays via plugins) | ✓ (GPIO, displays, rotary) | via clients and scripts |
+| License | MIT | GPL (partly closed) | GPL | GPL |
 
-<sub>Based on publicly available information as of November 2026; other products change often and may have added features since. Product names are trademarks of their respective owners. Spotted an error? [Open an issue](https://github.com/ljufa/rsplayer/issues) and it will be corrected.</sub>
+<sub>Based on publicly available information as of December 2026; other products change often and may have added features since. Product names are trademarks of their respective owners. Spotted an error? [Open an issue](https://github.com/ljufa/rsplayer/issues) and it will be corrected.</sub>
 
 ## Home Assistant Integration
 

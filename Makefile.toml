@@ -489,7 +489,7 @@ script = "sudo pkill -9 rsplayer || true"
 [tasks.run_local]
 description = "Build backend, set capabilities, and run locally"
 dependencies = ["kill_local", "build_dev"]
-env = { "RUST_LOG" = "rsplayer=info,playback=debug,metadata=info,symphonia=info,warp=info", "RUST_BACKTRACE" = "full"}
+env = { "RUST_LOG" = "rsplayer=info,playback=debug,metadata=info,symphonia=info,warp=info,plugin_host=info", "RUST_BACKTRACE" = "full"}
 script = [
     "set -e",
     "sudo /usr/bin/setcap 'cap_net_bind_service,cap_sys_boot,cap_sys_nice,cap_sys_admin,cap_dac_read_search+ep' target/debug/rsplayer",

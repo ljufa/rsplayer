@@ -7,6 +7,8 @@ Plugins add services to RSPlayer, such as Spotify Connect, without making them p
 | Plugin | What it does |
 |:---|:---|
 | [Spotify](https://github.com/ljufa/rsplayer_plugins/tree/main/plugins/spotify) | Spotify Connect: RSPlayer shows up as a speaker in the Spotify apps (Premium needed) |
+| [UPnP](https://github.com/ljufa/rsplayer_plugins/tree/main/plugins/upnp) | UPnP/DLNA renderer: control apps on the network play to RSPlayer |
+| [AirPlay](https://github.com/ljufa/rsplayer_plugins/tree/main/plugins/airplay) | AirPlay receiver: RSPlayer shows up as a speaker on iPhones, iPads and Macs |
 
 Plugins run on Linux, macOS and Windows, not in the Android app.
 
@@ -59,6 +61,40 @@ sudo firewall-cmd --permanent --add-service=mdns --add-port=43210/tcp && sudo fi
 - The phone must be on the same network, not a guest network that isolates devices.
 - On a machine with several networks (Docker, VPN), the plugin announces the address of the default route. If that is the wrong one, set "Network address to announce" in the plugin's settings.
 - To log out, delete `plugin_data/spotify/credentials.json` in RSPlayer's data directory and restart RSPlayer.
+
+## UPnP/DLNA renderer
+
+With the UPnP plugin installed, RSPlayer appears as a player (a "renderer", named "RSPlayer", changeable in its settings) in UPnP/DLNA control apps on the same network. The app picks the music, for example from a media server such as MiniDLNA or a NAS, and RSPlayer fetches, decodes and plays it.
+
+- Your output device, DSP equalizer and volume control apply, and the player page shows the track with its cover. RSPlayer's volume and the app's follow each other.
+- Play, pause, seek and "previous" (back to the start of the track) work from RSPlayer too. "Next" goes to the next track if the app announced one; otherwise it ends the track, on which most apps send the following one.
+- Your queue stays where it was. Playing anything in RSPlayer itself pauses the app's track. Ten seconds after the app stops, RSPlayer shows its own queue again.
+- Formats: FLAC, ALAC, WAV, AIFF, MP3, AAC, Ogg Vorbis and raw PCM, without gaps between tracks when the app announces the next one.
+
+Apps find RSPlayer with SSDP (UDP port 1900) and control it on TCP port 49494 (changeable in the plugin's settings). Allow both in a firewall, for example with firewalld:
+
+```bash
+sudo firewall-cmd --permanent --add-port=1900/udp --add-port=49494/tcp && sudo firewall-cmd --reload
+```
+
+UPnP has no login: anyone on your local network can play to the renderer.
+
+## AirPlay
+
+With the AirPlay plugin installed, RSPlayer appears as a speaker (named "RSPlayer", changeable in its settings) on iPhones, iPads and Macs on the same network. On an iPhone, open Control Center, tap the AirPlay icon and pick it.
+
+- Your output device, DSP equalizer and volume control apply. The device's volume slider sets RSPlayer's volume; iPhones ignore changes in the other direction.
+- Play, pause, next and previous work from RSPlayer too, seeking only on the device. Title and cover appear when the app sends them.
+- Your queue stays where it was. Playing anything in RSPlayer itself pauses the device.
+- It is classic AirPlay (AirPlay 1): lossless 44.1 kHz/16-bit stereo, without AirPlay 2's multi-room and without video. Poor Wi-Fi causes short dropouts.
+
+Devices find RSPlayer with mDNS (UDP port 5353), connect on TCP port 5000 (changeable in the plugin's settings) and send audio to changing UDP ports. In a firewall, allow your local network, for example with firewalld (use your own network's address):
+
+```bash
+sudo firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=192.168.1.0/24 accept' && sudo firewall-cmd --reload
+```
+
+There is no password: anyone on your local network can play to RSPlayer. The plugin is built on [shairplay](https://github.com/metaneutrons/shairplay-rust) and not affiliated with Apple; its [README](https://github.com/ljufa/rsplayer_plugins/tree/main/plugins/airplay#licenses-and-the-airport-key) explains the AirPort key it uses.
 
 ## Writing a plugin
 

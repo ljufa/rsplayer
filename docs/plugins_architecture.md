@@ -2,7 +2,7 @@
 
 > Plugins are part of RSPlayer since 6.0.0. User documentation: [Plugins](plugins.md).
 >
-> **Status:** implemented: the plugin protocol, a Rust SDK, the host that finds, starts and supervises plugins (event listener and receiver capabilities), the settings page, and Linux packages for plugins. In `rsplayer_plugins`: the Spotify Connect receiver (beta), plus `event-logger` and `test-tone` as templates. Catalog providers are design only and may change.
+> **Status:** implemented: the plugin protocol, a Rust SDK, the host that finds, starts and supervises plugins (event listener and receiver capabilities), the settings page, and Linux packages for plugins. In `rsplayer_plugins`: the Spotify Connect receiver (beta), the UPnP/DLNA renderer (beta), the AirPlay receiver (beta), plus `event-logger` and `test-tone` as templates. Catalog providers are design only and may change.
 
 Community plugins let RSPlayer support online services and other integrations (Spotify Connect, AirPlay, Bandcamp, Internet Archive, Home Assistant, ...) without putting them in core. The motivating case is a Spotify Connect receiver.
 
@@ -208,6 +208,28 @@ A plugin is arbitrary code running as the RSPlayer user. The install UI and the 
 - A custom librespot `Mixer` does not scale the audio: Spotify volume changes become `receiver.volume`, and RSPlayer's `volume` control becomes `Spirc::set_volume`.
 - Discovery announces only the default route's address (Docker bridges and VPNs would be unreachable), on a fixed login port (43210, a setting) so one firewall rule works. Logins come from the apps (zeroconf); librespot caches the credentials in the plugin's data directory.
 - Needs Spotify Premium. Audio is at most 320 kbps Ogg Vorbis. When Spotify breaks librespot, a plugin update fixes it without an RSPlayer release.
+
+## UPnP Renderer Plugin (implemented, beta)
+
+`plugins/upnp` in `rsplayer_plugins`: a UPnP AV MediaRenderer:1 on std threads, with its own small SSDP, SOAP and GENA parts.
+
+- The control app sends a URL; the plugin fetches it over HTTP (byte ranges when the server has them), decodes it with Symphonia and opens a paced f32 stream at the file's rate. A decoder thread runs 5 s ahead, because the live sink buffers only a fraction of a second.
+- `SetNextAVTransportURI` gives gapless playback: the next track is opened 20 s before the end and written into the same stream when rate and channels match.
+- `LiveSink` drops what it has queued when a stream closes, so 400 ms of silence follow the last track.
+- Writes run on their own thread: a stuck output device blocks them, and the control app's actions must still be answered.
+- UPnP has no "next" towards the control app. RSPlayer's Next plays the announced next track or ends the current one, on which apps that keep the playlist send the following track.
+- `release` comes 10 s after a stop, since control apps stop between tracks.
+- Only local addresses are served and called back, and only `http(s)` URLs are opened.
+
+## AirPlay Receiver Plugin (implemented, beta)
+
+`plugins/airplay` in `rsplayer_plugins`: classic AirPlay on `shairplay`, without its default `fairplay` feature.
+
+- The phone's clock sets the pace: a realtime f32 stream. Our own 400 ms buffer comes first, because `shairplay` does not request lost packets again; it holds the ones behind a gap for up to 32 packets, then delivers them at once.
+- `shairplay` reports a flush only with the next packet, so 0.8 s without audio counts as a pause.
+- Play and pause are one toggle on the phone (DACP): it is sent only when it changes the state, and audio still arriving afterwards is ignored until the phone was silent for 0.5 s.
+- Covers arrive as bytes and go into `image_url` as a data URL.
+- iPhones hang up when RSA encryption (`et=1`) is not offered, which needs the AirPort Express key that `shairplay` contains.
 
 ## Roadmap
 
