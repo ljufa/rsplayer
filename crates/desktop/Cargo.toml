@@ -65,7 +65,7 @@ tauri-plugin-window-state = "2.5"
 # match the version tao uses.
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.15"
-jni = "0.21"
+jni = "0.22"
 ndk-context = "0.1"
 
 # ALSA only exists on Linux; on macOS the server is built without default features
